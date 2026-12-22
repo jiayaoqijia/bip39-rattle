@@ -1,0 +1,22 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Tables
+pub mod Words
+pub mod Parsing
+pub mod Seeds
+pub mod Splitting
+pub mod Normal
+pub mod Arrays
+pub mod Search
+
+from RattleGenerated.Prelude use ⊤
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from native.List use elements, lengths
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (auto, with_elements, with_powers, elements, lengths, append-nil, append_assoc)
+

@@ -1,0 +1,51 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How the code keeps the word list: the bytes of each word in one number, the first byte the lowest, and the lengths
+-- apart.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, false, leb, length, ltb, true, ℕ, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌∷◌
+from native.List use get_or
+
+-- The bytes of a word as one number, the first the lowest
+abbrev pub pack : List ℕ → ℕ
+pack [] = 0
+pack (b ∷ bs) = b + 256 * pack bs
+
+-- The numbers of the words
+abbrev pub packed : List (List ℕ) → List ℕ
+packed [] = []
+packed (w ∷ ws) = pack w ∷ packed ws
+
+-- Their lengths
+abbrev pub lengths_of : List (List ℕ) → List ℕ
+lengths_of [] = []
+lengths_of (w ∷ ws) = length w ∷ lengths_of ws
+
+-- Whether each byte is below 128
+abbrev pub ascii : List ℕ → Bool
+ascii [] = true
+ascii (b ∷ bs) = ltb b 128 && ascii bs
+
+-- Whether each word has at most 8 bytes, each below 128
+abbrev pub fit : List (List ℕ) → Bool
+fit [] = true
+fit (w ∷ ws) = leb (length w) 8 && ascii w && fit ws
+
+-- The first eight bytes of a word as one number, the first the highest, with zeros after its end
+abbrev pub key : List ℕ → ℕ
+key w =
+  ((((((get_or w 0 0 * 256 + get_or w 1 0) * 256 + get_or w 2 0) * 256 + get_or w 3 0) * 256 + get_or w 4 0) * 256
+    + get_or w 5 0) * 256 + get_or w 6 0) * 256 + get_or w 7 0
+
+-- Those of the words
+abbrev pub keys : List (List ℕ) → List ℕ
+keys [] = []
+keys (w ∷ ws) = key w ∷ keys ws
+
+-- Whether each number is below the next
+abbrev pub ascending : List ℕ → Bool
+ascending [] = true
+ascending (a ∷ []) = true
+ascending (a ∷ b ∷ rest) = ltb a b && ascending (b ∷ rest)

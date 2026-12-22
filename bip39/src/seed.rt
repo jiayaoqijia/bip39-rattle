@@ -1,0 +1,55 @@
+// Copyright 2026 The bip39-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! PBKDF2 with HMAC-SHA-512, for the first block of 64 bytes, proved to compute what RFC 8018 defines. Adapted from
+//! the PBKDF2 of scrypt-rattle, which is for HMAC-SHA-256.
+
+use hmac_sha2::{HMAC_SHA512_CTX, HMAC_SHA512_Final, HMAC_SHA512_Init, HMAC_SHA512_Update};
+
+ghost { from Rattle.hmac_sha2.specs use Keyed512, key0 };
+ghost { from Rattle.sha512.specs use iv512, sha512 };
+
+/// The exclusive or of two outputs of the HMAC.
+fn xor(x: &[u8; 64], y: &[u8; 64]) -> [u8; 64]
+    ensures { result ≡ specs.xor x.now y.now }
+{
+    let mut out = [0; 64];
+    let mut i = 0;
+    while i < 64 {
+        out[i] = x[i] ^ y[i];
+        i += 1;
+    }
+    out
+}
+
+/// The block with the number `i`, which is the RFC's F (P, S, c, i). `keyed` has the password as its key.
+fn block(keyed: &HMAC_SHA512_CTX, salt: &[u8], rounds: u32, i: u32) -> [u8; 64]
+    ensures {
+        (P : List ℕ) →
+          Keyed512 iv512 (key0 sha512 128 P) [] keyed.now.md_ctx keyed.now.i_ctx keyed.now.o_ctx →
+          result ≡ specs.f P salt.now rounds i
+    }
+{
+    let mut first = *keyed;
+    HMAC_SHA512_Update(&mut first, salt);
+    HMAC_SHA512_Update(&mut first, &i.to_be_bytes());
+    let mut last = HMAC_SHA512_Final(&first);
+    let mut sum = last;
+    let mut j = 1;
+    while j < rounds {
+        let mut next = *keyed;
+        HMAC_SHA512_Update(&mut next, &last);
+        last = HMAC_SHA512_Final(&next);
+        sum = xor(&sum, &last);
+        j += 1;
+    }
+    sum
+}
+
+/// The first 64 bytes of PBKDF2 with HMAC-SHA-512, with 2048 rounds.
+pub(crate) fn pbkdf2(password: &[u8], salt: &[u8]) -> [u8; 64]
+    ensures { result ≡ specs.f password.now salt.now 2048 1 }
+{
+    let keyed = HMAC_SHA512_Init(password);
+    block(&keyed, salt, 2048, 1)
+}

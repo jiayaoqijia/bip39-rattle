@@ -1,0 +1,52 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Looking up each word of a text.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Parsing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Err, List, None, Ok, Some, [], length, ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.bip39.crate.needs use lookup_all-loop-i-preserved-goal, lookup_all-returns-in-None-clause-is-goal
+from Rattle.bip39.specs.Bip39 use find, lookup
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop, length-append
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub lookup_all-returns-in-None-clause-is {𝓁} : lookup_all-returns-in-None-clause-is-goal {𝓁}
+lookup_all-returns-in-None-clause-is known =
+    let i : ℕ = known.loop-i.i in
+    let L = known.deref.result.now in
+    let v = known.element-value.value in
+    let list_is : L ≡ known.args.words.now = known.deref.ensures.value in
+    let at : drop i L ≡ v ∷ drop (i + 1) L = drop_next L i known.element-value.is in
+    let w_is : known.deref-2.result.now ≡ v = known.deref-2.ensures.value in
+    let none : find v ≡ None = ap find (sym w_is) ∙ sym known.find_word.ensures.value ∙ known.in-None.is in
+    let step : lookup i (v ∷ drop (i + 1) L) known.loop-i.found ≡ Err i = rw none refl in
+      sym (known.loop-i.invariant.2 ∙ ap (λ l. lookup i (drop i l) known.loop-i.found) (sym list_is)
+        ∙ ap (λ l. lookup i l known.loop-i.found) at ∙ step)
+
+pub lookup_all-loop-i-preserved {𝓁} : lookup_all-loop-i-preserved-goal {𝓁}
+lookup_all-loop-i-preserved known =
+    let i : ℕ = known.loop-i.i in
+    let L = known.deref.result.now in
+    let v = known.element-value.value in
+    let x = known.in-Some.field-0 in
+    let list_is : L ≡ known.args.words.now = known.deref.ensures.value in
+    let at : drop i L ≡ v ∷ drop (i + 1) L = drop_next L i known.element-value.is in
+    let w_is : known.deref-2.result.now ≡ v = known.deref-2.ensures.value in
+    let some : find v ≡ Some x = ap find (sym w_is) ∙ sym known.find_word.ensures.value ∙ known.in-Some.is in
+    let pushed : known.borrow-push.new ≡ known.loop-i.found ++ [ x ] = known.push.ensures.value in
+    let step : lookup i (v ∷ drop (i + 1) L) known.loop-i.found ≡ lookup (suc i) (drop (i + 1) L) (known.loop-i.found ++ [ x ]) =
+      rw some refl in
+    let next : suc i ≡ known.i.result = omega known.i.is in
+    let more : i + 1 ≡ known.i.result = omega known.i.is in
+      (omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+        ap length pushed ∙ length-append known.loop-i.found [ x ] ∙ omega (known.loop-i.invariant.1, known.i.is),
+        known.loop-i.invariant.2 ∙ ap (λ l. lookup i (drop i l) known.loop-i.found) (sym list_is)
+        ∙ ap (λ l. lookup i l known.loop-i.found) at ∙ step
+        ∙ ap (λ n. lookup n (drop (i + 1) L) (known.loop-i.found ++ [ x ])) next
+        ∙ ap (λ n. lookup known.i.result (drop n L) (known.loop-i.found ++ [ x ])) more
+        ∙ ap (λ l. lookup known.i.result (drop known.i.result l) (known.loop-i.found ++ [ x ])) list_is
+        ∙ ap (lookup known.i.result (drop known.i.result known.args.words.now)) (sym pushed))

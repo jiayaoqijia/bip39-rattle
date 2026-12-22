@@ -1,0 +1,12 @@
+{
+  "name": "bip39-rattle",
+  "version": "0.1.0",
+  "description": "Use bip39-rattle, BIP-39 mnemonic codes (the crate bip39 3.0.0, English) for Rattle: the words of entropy, the parse of a phrase with its checksum, and the seed by PBKDF2-HMAC-SHA512 are proved to be what the standard's definitions give.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/bip39-rattle",
+  "repository": "https://github.com/jiayaoqijia/bip39-rattle"
+}

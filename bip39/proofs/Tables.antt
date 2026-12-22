@@ -1,0 +1,62 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The tables of the code hold the word list of `specs/English.antt`. The proof checker computes both.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tables {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], length, true, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.bip39.specs.Bip39 use word
+from Rattle.bip39.specs.Lemmas use ascii-at, ascii-fit, byte-of-pack, length-at, length-fit, pack-at
+from Rattle.bip39.specs.Table use pack
+from native.List use get_elem?, get_or, get_or-eq_default
+from std.Option use some, some_inj
+from Rattle.bip39.crate.contracts {𝓁} use english-LENGTHS-value, english-LETTERS-value
+from Rattle.bip39.specs.English use english
+from Rattle.bip39.specs.Table use fit, lengths_of, packed
+from std.Path use ap, refl, sym, ◌∙◌
+
+pub letters-are : english-LETTERS-value ≡ packed english
+unfolding english
+letters-are = refl
+
+pub lengths-are : english-LENGTHS-value ≡ lengths_of english
+unfolding english
+lengths-are = refl
+
+pub english-fits : fit english ≡ true
+unfolding english
+english-fits = refl
+
+pub english-length : length english ≡ 2048
+unfolding english
+english-length = refl
+
+found_is : (list : List ℕ) (i v : ℕ) → get_elem? list i ≡ some v → v ≡ get_or list i 0
+found_is [] _ _ is = absurd (cc only is)
+found_is (_ ∷ _) zero _ is = some_inj.0 (sym is)
+found_is (_ ∷ list) (suc i) v is = found_is list i v is
+
+-- A length that the table gives is that of the word
+pub length-of : (i v : ℕ) → get_elem? english-LENGTHS-value i ≡ some v → v ≡ length (word i)
+length-of i v is = found_is english-LENGTHS-value i v is ∙ ap (λ l. get_or l i 0) lengths-are ∙ length-at english i
+
+-- No word is longer than 8 bytes
+pub short-word : (i : ℕ) → length (word i) ≤ 8
+short-word i = let at = length-at english i in let fits = length-fit english i english-fits in omega (at, fits)
+
+-- Byte k of a number of the table is byte k of the word
+pub letter-of : (i v k : ℕ) → get_elem? english-LETTERS-value i ≡ some v → v / 2 ^ (8 * k) % 256 ≡ get_or (word i) k 0
+letter-of i v k is =
+    let at : v ≡ pack (word i) = found_is english-LETTERS-value i v is ∙ ap (λ l. get_or l i 0) letters-are ∙ pack-at english i in
+      ap (λ x. x / 2 ^ (8 * k) % 256) at ∙ byte-of-pack (word i) k (ascii-fit english i english-fits)
+
+-- Each byte of a word is below 128
+pub ascii-word : (i k v : ℕ) → get_elem? (word i) k ≡ some v → v < 128
+ascii-word i k v is = ascii-at (word i) k v (ascii-fit english i english-fits) is
+
+-- Past the list there are no words
+pub word-past : (i : ℕ) → 2048 ≤ i → word i ≡ []
+word-past i past = get_or-eq_default english [] (omega (english-length, past))

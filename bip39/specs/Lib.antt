@@ -1,0 +1,16 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `Bip39` is BIP-39, `English` its English word list, and `Seed` PBKDF2 as BIP-39 uses it. `Table` is how the code keeps the list, and `Lemmas` are proved.
+
+pub mod English
+pub mod Seed
+pub mod Bip39
+pub mod Table
+pub mod Lemmas
+pub mod Order
+pub mod RoundTrip
+pub from English use *
+pub from Seed use *
+pub from Bip39 use *
+pub from Table use *

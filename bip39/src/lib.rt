@@ -1,0 +1,332 @@
+// Copyright 2026 The bip39-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! BIP-39 mnemonic codes with the English word list, with the interface of the crate `bip39` 3.0.0: from entropy to
+//! words and back, the check of a mnemonic's checksum, and the seed.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bits;
+mod english;
+mod seed;
+mod text;
+
+use bits::{bytes_of, checksum_holds, entropy_of, mnemonic_of};
+use seed::pbkdf2;
+use std::fmt;
+use text::{find_word, phrase_of, split_words, word_of};
+use unicode_normalization::UnicodeNormalization;
+
+ghost { from native.List use get_or };
+ghost { from Rattle.core.specs.Text.Characters use characters_of };
+ghost { from Rattle.core.specs.Text.Utf8 use encode_all };
+ghost { from Rattle.unicode_normalization.specs use nfkd };
+
+/// The text in NFKD, as BIP-39 wants mnemonics and passphrases. The crate changes a `Cow<str>` in place.
+pub fn normalize_utf8_cow(s: &str) -> String
+    ensures { result ≡ encode_all (nfkd (characters_of s.now)) }
+{
+    let mut out = String::new();
+    for c in s.nfkd() {
+        out.push(c);
+    }
+    out
+}
+
+/// Why entropy or a text is no mnemonic.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub enum Error {
+    /// The text has this many words, and not 12, 15, 18, 21 or 24.
+    BadWordCount(usize),
+    /// The word at this place, counted from 0, isn't in the list.
+    UnknownWord(usize),
+    /// The entropy has this many bits, and not 128, 160, 192, 224 or 256.
+    BadEntropyBitCount(usize),
+    /// The last bits of the words aren't the checksum of the entropy.
+    InvalidChecksum,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Error::BadWordCount(c) => write!(
+                f,
+                "mnemonic has an invalid word count: {}. Word count must be 12, 15, 18, 21, or 24",
+                c
+            ),
+            Error::UnknownWord(i) => write!(f, "mnemonic contains an unknown word (word {})", i),
+            Error::BadEntropyBitCount(c) => write!(
+                f,
+                "entropy was not between 128-256 bits or not a multiple of 32 bits: {} bits",
+                c
+            ),
+            Error::InvalidChecksum => f.write_str("the mnemonic has an invalid checksum"),
+        }
+    }
+}
+
+/// The language of the words. Only English is here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Drop)]
+pub enum Language {
+    English,
+}
+
+impl Language {
+    /// The place of a word in the language's list.
+    pub fn find_word(self, word: &str) -> Option<u16>
+        ensures { result ≡ specs.find word.now }
+    {
+        find_word(word.as_bytes())
+    }
+}
+
+/// A mnemonic: the numbers of its words in the word list.
+#[derive(Drop)]
+pub struct Mnemonic {
+    words: Vec<u16>,
+}
+
+/// Whether entropy of this many bytes makes a mnemonic.
+fn valid_entropy(bytes: usize) -> bool
+    ensures { result ≡ specs.valid_entropy bytes }
+{
+    bytes % 4 == 0 && 16 <= bytes && bytes <= 32
+}
+
+/// Whether a mnemonic can have this many words.
+fn valid_count(count: usize) -> bool
+    ensures { result ≡ specs.valid_count count }
+{
+    12 <= count && count % 3 == 0 && count <= 24
+}
+
+/// The numbers of the words, or the place of the first that isn't in the list.
+fn lookup_all(words: &Vec<Vec<u8>>) -> Result<Vec<u16>, usize>
+    ensures is { result ≡ specs.lookup 0 words.now [] }
+    ensures size { (found : _) → result ≡ Ok found → length found ≡ length words.now }
+{
+    let mut found: Vec<u16> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        match find_word(&words[i]) {
+            Some(x) => found.push(x),
+            None => return Err(i),
+        }
+        i += 1;
+    }
+    Ok(found)
+}
+
+impl Mnemonic {
+    /// The mnemonic of the entropy, in a language. The entropy has to be of 16, 20, 24, 28 or 32 bytes.
+    pub fn from_entropy_in(language: Language, entropy: &[u8]) -> Result<Mnemonic, Error>
+        ensures ok { (m : _) → result ≡ Ok m → specs.from_entropy entropy.now ≡ Ok m.words }
+        ensures err { (e : _) → result ≡ Err e → specs.from_entropy entropy.now ≡ Err e }
+    {
+        let _ = language;
+        let n = entropy.len();
+        if !valid_entropy(n) {
+            return Err(Error::BadEntropyBitCount(n.wrapping_mul(8)));
+        }
+        Ok(Mnemonic { words: mnemonic_of(entropy) })
+    }
+
+    /// The English mnemonic of the entropy.
+    pub fn from_entropy(entropy: &[u8]) -> Result<Mnemonic, Error>
+        ensures ok { (m : _) → result ≡ Ok m → specs.from_entropy entropy.now ≡ Ok m.words }
+        ensures err { (e : _) → result ≡ Err e → specs.from_entropy entropy.now ≡ Err e }
+    {
+        Mnemonic::from_entropy_in(Language::English, entropy)
+    }
+
+    /// The mnemonic of a text in a language, with its checksum checked, after the text is put in NFKD.
+    pub fn parse_in(language: Language, s: &str) -> Result<Mnemonic, Error>
+        ensures ok { (m : _) → result ≡ Ok m → specs.parse_in (encode_all (nfkd (characters_of s.now))) ≡ Ok m.words }
+        ensures err { (e : _) → result ≡ Err e → specs.parse_in (encode_all (nfkd (characters_of s.now))) ≡ Err e }
+    {
+        let normal = normalize_utf8_cow(s);
+        Mnemonic::parse_in_normalized(language, normal.as_str())
+    }
+
+    /// The mnemonic of a text, with its checksum checked, after the text is put in NFKD. With English the only language,
+    /// as here, the crate reads the text in English without looking at its first word, and so does this.
+    pub fn parse(s: &str) -> Result<Mnemonic, Error>
+        ensures ok { (m : _) → result ≡ Ok m → specs.parse_in (encode_all (nfkd (characters_of s.now))) ≡ Ok m.words }
+        ensures err { (e : _) → result ≡ Err e → specs.parse_in (encode_all (nfkd (characters_of s.now))) ≡ Err e }
+    {
+        Mnemonic::parse_in(Language::English, s)
+    }
+
+    /// The mnemonic of a text in a language, with its checksum checked. The text has to be in NFKD already.
+    pub fn parse_in_normalized(language: Language, s: &str) -> Result<Mnemonic, Error>
+        ensures ok { (m : _) → result ≡ Ok m → specs.parse_in s.now ≡ Ok m.words }
+        ensures err { (e : _) → result ≡ Err e → specs.parse_in s.now ≡ Err e }
+    {
+        let _ = language;
+        let words = split_words(s.as_bytes());
+        let count = words.len();
+        if !valid_count(count) {
+            return Err(Error::BadWordCount(count));
+        }
+        let found = match lookup_all(&words) {
+            Ok(found) => found,
+            Err(i) => return Err(Error::UnknownWord(i)),
+        };
+        if !checksum_holds(&found) {
+            return Err(Error::InvalidChecksum);
+        }
+        Ok(Mnemonic { words: found })
+    }
+
+    /// The same without the check of the checksum.
+    pub fn parse_in_normalized_without_checksum_check(language: Language, s: &str) -> Result<Mnemonic, Error>
+        ensures ok { (m : _) → result ≡ Ok m → specs.parse_unchecked s.now ≡ Ok m.words }
+        ensures err { (e : _) → result ≡ Err e → specs.parse_unchecked s.now ≡ Err e }
+    {
+        let _ = language;
+        let words = split_words(s.as_bytes());
+        let count = words.len();
+        if !valid_count(count) {
+            return Err(Error::BadWordCount(count));
+        }
+        match lookup_all(&words) {
+            Ok(found) => Ok(Mnemonic { words: found }),
+            Err(i) => Err(Error::UnknownWord(i)),
+        }
+    }
+
+    /// The mnemonic of a text, with its checksum checked. The text has to be in NFKD already.
+    pub fn parse_normalized(s: &str) -> Result<Mnemonic, Error>
+        ensures ok { (m : _) → result ≡ Ok m → specs.parse s.now ≡ Ok m.words }
+        ensures err { (e : _) → result ≡ Err e → specs.parse s.now ≡ Err e }
+    {
+        let words = split_words(s.as_bytes());
+        if words.len() == 0 {
+            return Err(Error::BadWordCount(0));
+        }
+        if find_word(&words[0]).is_none() {
+            return Err(Error::UnknownWord(0));
+        }
+        Mnemonic::parse_in_normalized(Language::English, s)
+    }
+
+    /// The language of the words.
+    pub fn language(&self) -> Language {
+        Language::English
+    }
+
+    /// How many words there are.
+    pub fn word_count(&self) -> usize
+        ensures { result ≡ length self.now.words }
+    {
+        self.words.len()
+    }
+
+    /// The numbers of the words in the word list.
+    pub fn word_indices(&self) -> Vec<usize>
+        ensures { result ≡ self.now.words }
+    {
+        let mut out: Vec<usize> = Vec::new();
+        for &w in &self.words {
+            out.push(w as usize);
+        }
+        out
+    }
+
+    /// The words. Each is `word_of` of its number, which has a contract.
+    pub fn words(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for &w in &self.words {
+            out.push(word_of(w));
+        }
+        out
+    }
+
+    /// The entropy that the words come from.
+    pub fn to_entropy_array(&self) -> ([u8; 33], usize)
+        ensures {
+            length self.now.words ≤ 24
+              → (result.0 ≡ specs.bytes_of self.now.words 33) × (result.1 ≡ length self.now.words / 3 * 4)
+                × (take result.1 result.0 ≡ specs.entropy_of self.now.words)
+        }
+    {
+        let mut out = [0u8; 33];
+        if self.words.len() > 24 {
+            return (out, 0);
+        }
+        let bytes = bytes_of(&self.words, 33);
+        let mut i = 0;
+        while i < 33 {
+            out[i] = bytes[i];
+            i += 1;
+        }
+        (out, self.words.len() / 3 * 4)
+    }
+
+    /// The entropy of the mnemonic.
+    pub fn to_entropy(&self) -> Vec<u8>
+        ensures { length self.now.words ≤ 24 → result ≡ specs.entropy_of self.now.words }
+    {
+        if self.words.len() > 24 {
+            return Vec::new();
+        }
+        entropy_of(&self.words)
+    }
+
+    /// The last bits of the last word, which are the checksum: one for each 3 words.
+    pub fn checksum(&self) -> u8
+        ensures { result ≡ get_or self.now.words (length self.now.words - 1) 0 % 2 ^ min (length self.now.words / 3) 8 }
+    {
+        let n = self.words.len();
+        if n == 0 {
+            return 0;
+        }
+        let mut k = n / 3;
+        if k > 8 {
+            k = 8;
+        }
+        (self.words[n - 1] as usize % (1usize << k)) as u8
+    }
+
+    /// The text: the words with a space between two.
+    pub fn to_string(&self) -> String
+        ensures { result ≡ specs.phrase self.now.words }
+    {
+        phrase_of(&self.words)
+    }
+
+    /// The seed of 64 bytes, with the passphrase put in NFKD first.
+    pub fn to_seed(&self, passphrase: &str) -> [u8; 64]
+        ensures { result ≡ specs.seed self.now.words (encode_all (nfkd (characters_of passphrase.now))) }
+    {
+        let normal = normalize_utf8_cow(passphrase);
+        self.to_seed_normalized(normal.as_str())
+    }
+
+    /// The seed of 64 bytes, with a passphrase that is in NFKD already.
+    pub fn to_seed_normalized(&self, normalized_passphrase: &str) -> [u8; 64]
+        ensures { result ≡ specs.seed self.now.words normalized_passphrase.now }
+    {
+        let phrase = phrase_of(&self.words);
+        let mut salt: Vec<u8> = Vec::new();
+        salt.extend_from_slice(b"mnemonic");
+        salt.extend_from_slice(normalized_passphrase.as_bytes());
+        pbkdf2(phrase.as_bytes(), &salt)
+    }
+}
+
+impl std::str::FromStr for Mnemonic {
+    type Err = Error;
+
+    /// The same as `Mnemonic::parse`, whose contract it has.
+    fn from_str(s: &str) -> Result<Mnemonic, Error> {
+        Mnemonic::parse(s)
+    }
+}
+
+impl fmt::Display for Mnemonic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&phrase_of(&self.words))
+    }
+}

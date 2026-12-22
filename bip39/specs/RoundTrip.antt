@@ -1,0 +1,336 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The entropy of the mnemonic of some entropy is that entropy again: the words keep every bit.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.bip39.specs.Bip39 use finish
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌,
+    ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.bip39.specs.Bip39 use
+    bit_of, bytes_of, checks, checksum_holds, ent_bit, entropy_of, find, indices, lookup, mnemonic, number, parse,
+    parse_in, phrase, phrase_of, space, split, valid_count, valid_entropy, word, word_bit, words
+from Rattle.bip39.specs.Lemmas use finish-full, phrase_of-next, split-letter, split-nil, split-space
+from Rattle.bip39.specs.Order use find-word
+from RattleGenerated.Prelude use Err, Ok, Result, Some
+from std.List use append-nil, append_assoc
+from Rattle.sha256.specs use sha256
+from native.List use get_or, get_or-append, get_or-append_right, get_or-eq_default, length-append, take-length
+from Rattle.bip39.specs.English use english
+from Rattle.bip39.specs.Order use english-size
+from native.Nat use div-div-eq-div-mul, div-one, pow-suc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- The binary digits of a number made of bits
+
+pub number-digit : (bit : ℕ → ℕ) → ((k : ℕ) → bit k < 2) → (s n r : ℕ) → r < n
+    → number bit s n / 2 ^ (n - 1 - r) % 2 ≡ bit (s + r)
+number-digit bit small s zero r below = absurd (omega only below)
+number-digit bit small s (suc m) r below =
+    let N = number bit s m in
+    let b = bit (s + m) in
+    let cases : (r ≡ m) ⊎ (r < m) = omega only below in
+    elim cases [
+      | inl last ↦
+        let e : suc m - 1 - r ≡ 0 = omega only last in
+        let low : (N * 2 + b) % 2 ≡ b = omega only (small (s + m)) in
+        ap (λ x. (N * 2 + b) / 2 ^ x % 2) e ∙ ap (λ x. x % 2) (div-one (N * 2 + b)) ∙ low
+        ∙ ap (λ x. bit (s + x)) (sym last)
+      | inr earlier ↦
+        let e : suc m - 1 - r ≡ suc (m - 1 - r) = omega only earlier in
+        let P = 2 ^ (m - 1 - r) in
+        let halve : (N * 2 + b) / 2 ≡ N = omega only (small (s + m)) in
+        let shift : (N * 2 + b) / 2 ^ (suc m - 1 - r) ≡ N / P =
+          ap (λ x. (N * 2 + b) / 2 ^ x) e ∙ ap (λ x. (N * 2 + b) / x) (pow-suc 2 (m - 1 - r) ∙ omega)
+          ∙ sym (div-div-eq-div-mul (N * 2 + b) 2 P) ∙ ap (λ x. x / P) halve in
+        ap (λ x. x % 2) shift ∙ number-digit bit small s m r earlier
+    ]
+
+-- Eight bits that are those of a byte make the byte.
+pub byte-number : (bit : ℕ → ℕ) (s x : ℕ) → x < 256 → ((r : ℕ) → r < 8 → bit (s + r) ≡ x / 2 ^ (7 - r) % 2)
+    → number bit s 8 ≡ x
+byte-number bit s x small bits =
+    let b0 = bits 0 omega in
+    let b1 = bits 1 omega in
+    let b2 = bits 2 omega in
+    let b3 = bits 3 omega in
+    let b4 = bits 4 omega in
+    let b5 = bits 5 omega in
+    let b6 = bits 6 omega in
+    let b7 = bits 7 omega in
+    omega only (small, b0, b1, b2, b3, b4, b5, b6, b7)
+
+-- ---- The words of a mnemonic
+
+pub length-indices : (e h : List ℕ) (n : ℕ) → length (indices e h n) ≡ n
+length-indices e h zero = refl
+length-indices e h (suc n) =
+    length-append (indices e h n) [ number (ent_bit e h) (11 * n) 11 ] ∙ omega only (length-indices e h n)
+
+pub indices-at : (e h : List ℕ) (n j : ℕ) → j < n → get_or (indices e h n) j 0 ≡ number (ent_bit e h) (11 * j) 11
+indices-at e h zero j below = absurd (omega only below)
+indices-at e h (suc n) j below =
+    let size = length-indices e h n in
+    let cases : (j < n) ⊎ (j ≡ n) = omega only below in
+    elim cases [
+      | inl before ↦
+        get_or-append (indices e h n) [ number (ent_bit e h) (11 * n) 11 ] 0 j (omega only (before, size))
+        ∙ indices-at e h n j before
+      | inr here ↦
+        let off : j - length (indices e h n) ≡ 0 = omega only (here, size) in
+        get_or-append_right (indices e h n) [ number (ent_bit e h) (11 * n) 11 ] 0 j (omega only (here, size))
+        ∙ ap (λ x. get_or [ number (ent_bit e h) (11 * n) 11 ] x 0) off
+        ∙ ap (λ x. number (ent_bit e h) (11 * x) 11) (sym here)
+    ]
+
+ent_bit-small : (e h : List ℕ) (k : ℕ) → ent_bit e h k < 2
+ent_bit-small e h k = grind
+
+-- A bit of the words is a bit of the entropy and then of its hash.
+pub word_bit-ent : (e : List ℕ) (k : ℕ) → k < 11 * (length e / 4 * 3) → word_bit (mnemonic e) k ≡ ent_bit e (sha256 e) k
+word_bit-ent e k inside =
+    let h = sha256 e in
+    let W = length e / 4 * 3 in
+    let j = k / 11 in
+    let r = k % 11 in
+    let at = indices-at e h W j (omega only (inside)) in
+    let digit = number-digit (ent_bit e h) (ent_bit-small e h) (11 * j) 11 r omega in
+    let place : 11 * j + r ≡ k = omega in
+    let exponent : 11 - 1 - r ≡ 10 - r = omega in
+    ap (λ x. x / 2 ^ (10 - r) % 2) at
+    ∙ ap (λ x. number (ent_bit e h) (11 * j) 11 / 2 ^ x % 2) (sym exponent)
+    ∙ digit ∙ ap (ent_bit e h) place
+
+pub word_bit-mnemonic : (e : List ℕ) (k : ℕ) → k < 8 * length e → length e % 4 ≡ 0
+    → word_bit (mnemonic e) k ≡ bit_of e k
+word_bit-mnemonic e k inside whole =
+    let entropy : ent_bit e (sha256 e) k ≡ bit_of e k = grind only (inside) in
+    word_bit-ent e k (omega only (inside, whole)) ∙ entropy
+
+-- ---- The bytes
+
+take-step : (e : List ℕ) (n : ℕ) → n < length e → take (suc n) e ≡ take n e ++ [ get_or e n 0 ]
+take-step [] n below = absurd (omega only below)
+take-step (x ∷ xs) zero _ = refl
+take-step (x ∷ xs) (suc n) below = ap (λ l. x ∷ l) (take-step xs n (omega only below))
+
+bytes-mnemonic : (e : List ℕ) → ((i : ℕ) → get_or e i 0 < 256) → length e % 4 ≡ 0 → (n : ℕ) → n ≤ length e
+    → bytes_of (mnemonic e) n ≡ take n e
+bytes-mnemonic e bytes whole zero _ = refl
+bytes-mnemonic e bytes whole (suc n) below =
+    let x = get_or e n 0 in
+    let byte : number (word_bit (mnemonic e)) (8 * n) 8 ≡ x =
+      byte-number (word_bit (mnemonic e)) (8 * n) x (bytes n) λ r small.
+        let k = 8 * n + r in
+        let up : k / 8 ≡ n = omega only small in
+        let low : k % 8 ≡ r = omega only small in
+        word_bit-mnemonic e k (omega only (small, below)) whole
+        ∙ ap (λ i. get_or e i 0 / 2 ^ (7 - k % 8) % 2) up ∙ ap (λ i. x / 2 ^ (7 - i) % 2) low in
+    ap (λ l. l ++ [ number (word_bit (mnemonic e)) (8 * n) 8 ]) (bytes-mnemonic e bytes whole n (omega only below))
+    ∙ ap (λ b. take n e ++ [ b ]) byte ∙ sym (take-step e n (omega only below))
+
+-- The theorem: for entropy of 16, 20, 24, 28 or 32 bytes, the words give it back.
+pub entropy-mnemonic : (e : List ℕ) → valid_entropy (length e) ≡ true → ((i : ℕ) → get_or e i 0 < 256)
+    → entropy_of (mnemonic e) ≡ e
+entropy-mnemonic e valid bytes =
+    let whole : length e % 4 ≡ 0 = grind only valid in
+    let size : length (mnemonic e) / 3 * 4 ≡ length e =
+      ap (λ x. x / 3 * 4) (length-indices e (sha256 e) (length e / 4 * 3)) ∙ omega only whole in
+    ap (bytes_of (mnemonic e)) size ∙ bytes-mnemonic e bytes whole (length e) omega ∙ take-length e
+
+-- ---- The checksum of a mnemonic holds
+
+checks-all : (ws : List ℕ) (s : ℕ) (h : List ℕ) (n : ℕ) → ((m : ℕ) → m < n → word_bit ws (s + m) ≡ bit_of h m)
+    → checks ws s h n ≡ true
+checks-all ws s h zero _ = refl
+checks-all ws s h (suc n) bits =
+    let before = checks-all ws s h n (λ m lt. bits m (omega only lt)) in
+    let last = bits n omega in
+    grind only (before, last)
+
+pub checksum-mnemonic : (e : List ℕ) → valid_entropy (length e) ≡ true → ((i : ℕ) → get_or e i 0 < 256)
+    → checksum_holds (mnemonic e) ≡ true
+checksum-mnemonic e valid bytes =
+    let L = length e in
+    let whole : L % 4 ≡ 0 = grind only valid in
+    let back = entropy-mnemonic e valid bytes in
+    let all : checks (mnemonic e) (8 * L) (sha256 e) (L / 4) ≡ true =
+      checks-all (mnemonic e) (8 * L) (sha256 e) (L / 4) λ m lt.
+        let after : ent_bit e (sha256 e) (8 * L + m) ≡ bit_of (sha256 e) m = grind in
+        word_bit-ent e (8 * L + m) (omega only (lt, whole)) ∙ after in
+    ap (λ x. checks (mnemonic e) (8 * length x) (sha256 x) (length x / 4)) back ∙ all
+
+-- ---- The words of a mnemonic are words of the list
+
+pub number-small : (bit : ℕ → ℕ) → ((k : ℕ) → bit k < 2) → (s n : ℕ) → number bit s n < 2 ^ n
+number-small bit small s zero = omega
+number-small bit small s (suc n) =
+    let below = number-small bit small s n in
+    let b = small (s + n) in
+    let p = pow-suc 2 n in
+    omega only (below, b, p)
+
+pub index-small : (e : List ℕ) (j : ℕ) → get_or (mnemonic e) j 0 < 2048
+index-small e j =
+    let W = length e / 4 * 3 in
+    let cases : (j < W) ⊎ (W ≤ j) = omega in
+    elim cases [
+      | inl inside ↦
+        let small = number-small (ent_bit e (sha256 e)) (ent_bit-small e (sha256 e)) (11 * j) 11 in
+        let p : 2 ^ 11 ≡ 2048 = refl in
+        omega only (indices-at e (sha256 e) W j inside, small, p)
+      | inr past ↦
+        let none = get_or-eq_default (mnemonic e) 0 {n = j} (omega only (past, length-indices e (sha256 e) W)) in
+        omega only (none)
+    ]
+
+-- ---- Splitting the phrase of a mnemonic
+
+abbrev pub lowercase : List ℕ → Bool
+lowercase [] = true
+lowercase (b ∷ bs) = leb 97 b && leb b 122 && lowercase bs
+
+abbrev pub good_words : List (List ℕ) → Bool
+good_words [] = true
+good_words (w ∷ ws) = ltb 0 (length w) && lowercase w && good_words ws
+
+pub english-good : good_words english ≡ true
+unfolding english
+english-good = refl
+
+good-at : (ws : List (List ℕ)) (i : ℕ) → good_words ws ≡ true → i < length ws
+    → (0 < length (get_or ws i [])) × (lowercase (get_or ws i []) ≡ true)
+good-at [] _ _ below = absurd (omega only below)
+good-at (w ∷ ws) zero good _ = (grind only good, grind only good)
+good-at (w ∷ ws) (suc i) good below =
+    let rest : good_words ws ≡ true = grind only good in
+    good-at ws i rest (omega only below)
+
+pub word-good : (i : ℕ) → i < 2048 → (0 < length (word i)) × (lowercase (word i) ≡ true)
+word-good i inside = good-at english i english-good (omega only (inside, english-size))
+
+-- The letters of a word go on the word being read.
+pub split-lower : (w c r : List ℕ) → lowercase w ≡ true → split 0 c (w ++ r) ≡ split 0 (c ++ w) r
+split-lower [] c r _ = ap (λ x. split 0 x r) (sym (append-nil c))
+split-lower (b ∷ w) c r low =
+    let lo : leb 97 b ≡ true = grind only low in
+    let hi : leb b 122 ≡ true = grind only low in
+    let rest : lowercase w ≡ true = grind only low in
+    let none : space (b ∷ (w ++ r)) ≤ 0 = grind only (lo, hi) in
+    split-letter c b (w ++ r) none ∙ split-lower w (c ++ [ b ]) r rest ∙ ap (λ x. split 0 x r) (append_assoc c [ b ] w)
+
+-- The words of the list that a mnemonic names
+abbrev pub names : List ℕ → ℕ → List (List ℕ)
+names ws zero = []
+names ws (suc k) = names ws k ++ [ word (get_or ws k 0) ]
+
+pub length-names : (ws : List ℕ) (k : ℕ) → length (names ws k) ≡ k
+length-names ws zero = refl
+length-names ws (suc k) = length-append (names ws k) [ word (get_or ws k 0) ] ∙ omega only (length-names ws k)
+
+pub split-phrase : (ws : List ℕ) → ((j : ℕ) → get_or ws j 0 < 2048) → (m : ℕ) (r : List ℕ)
+    → split 0 [] (phrase_of ws (suc m) ++ r) ≡ names ws m ++ split 0 (word (get_or ws m 0)) r
+split-phrase ws small zero r = split-lower (word (get_or ws 0 0)) [] r (word-good (get_or ws 0 0) (small 0)).1
+split-phrase ws small (suc m) r =
+    let P = phrase_of ws (suc m) in
+    let A = word (get_or ws m 0) in
+    let W = word (get_or ws (suc m) 0) in
+    let sep : cond (eqb (suc m) 0) [] [ 32 ] ≡ [ 32 ] = grind in
+    let shape : phrase_of ws (suc (suc m)) ++ r ≡ P ++ (32 ∷ (W ++ r)) =
+      ap (λ x. x ++ r) (phrase_of-next ws (suc m) ∙ ap (λ s. (P ++ s) ++ W) sep)
+      ∙ append_assoc (P ++ [ 32 ]) W r ∙ append_assoc P [ 32 ] (W ++ r) in
+    let one : space (32 ∷ (W ++ r)) ≡ 1 = refl in
+    let full = (word-good (get_or ws m 0) (small m)).0 in
+    let at_space : split 0 A (32 ∷ (W ++ r)) ≡ [ A ] ++ split 0 W r =
+      split-space A 32 (W ++ r) (omega only (one))
+      ∙ ap (λ k. finish A ++ split (k - 1) [] (W ++ r)) one
+      ∙ ap (λ f. f ++ split 0 [] (W ++ r)) (finish-full A full)
+      ∙ ap (λ s. [ A ] ++ s) (split-lower W [] r (word-good (get_or ws (suc m) 0) (small (suc m))).1) in
+    ap (split 0 []) shape ∙ split-phrase ws small m (32 ∷ (W ++ r))
+    ∙ ap (λ s. names ws m ++ s) at_space ∙ sym (append_assoc (names ws m) [ A ] (split 0 W r))
+
+pub words-phrase : (ws : List ℕ) → ((j : ℕ) → get_or ws j 0 < 2048) → 0 < length ws
+    → words (phrase ws) ≡ names ws (length ws)
+words-phrase ws small some =
+    let m = length ws - 1 in
+    let n : length ws ≡ suc m = omega only some in
+    let last = word (get_or ws m 0) in
+    let full = (word-good (get_or ws m 0) (small m)).0 in
+    ap (λ k. split 0 [] (phrase_of ws k)) n ∙ ap (split 0 []) (sym (append-nil (phrase_of ws (suc m))))
+    ∙ split-phrase ws small m [] ∙ ap (λ s. names ws m ++ s) (split-nil 0 last ∙ finish-full last full)
+    ∙ ap (names ws) (sym n)
+
+-- ---- Looking the words up
+
+take-step-list : (e : List ℕ) (n : ℕ) → n < length e → take (suc n) e ≡ take n e ++ [ get_or e n 0 ]
+take-step-list e n below = take-step e n below
+
+lookup-found : (i : ℕ) (w : List ℕ) (x : ℕ) (rest : List (List ℕ)) (found : List ℕ) → find w ≡ Some x
+    → lookup i (w ∷ rest) found ≡ lookup (suc i) rest (found ++ [ x ])
+lookup-found i w x rest found hit = rw (hit) refl
+
+pub lookup-names : (ws : List ℕ) → ((j : ℕ) → get_or ws j 0 < 2048) → (k : ℕ) → k ≤ length ws
+    → (i : ℕ) (rest : List (List ℕ)) (found : List ℕ)
+    → lookup i (names ws k ++ rest) found ≡ lookup (i + k) rest (found ++ take k ws)
+lookup-names ws small zero _ i rest found =
+    let z : i ≡ i + 0 = omega in
+    ap (λ n. lookup n rest found) z ∙ ap (lookup (i + 0) rest) (sym (append-nil found))
+lookup-names ws small (suc k) below i rest found =
+    let x = get_or ws k 0 in
+    let step = lookup-names ws small k (omega only below) i (word x ∷ rest) found in
+    let next : suc (i + k) ≡ i + suc k = omega in
+    ap (λ l. lookup i l found) (append_assoc (names ws k) [ word x ] rest)
+    ∙ step ∙ lookup-found (i + k) (word x) x rest (found ++ take k ws) (find-word x (small k))
+    ∙ ap (λ n. lookup n rest ((found ++ take k ws) ++ [ x ])) next
+    ∙ ap (lookup (i + suc k) rest)
+        (append_assoc found (take k ws) [ x ] ∙ ap (λ l. found ++ l) (sym (take-step ws k (omega only below))))
+
+-- ---- The theorem: the phrase of a mnemonic parses to that mnemonic.
+
+pub parse_in-phrase : (e : List ℕ) → valid_entropy (length e) ≡ true → ((i : ℕ) → get_or e i 0 < 256)
+    → parse_in (phrase (mnemonic e)) ≡ Ok (mnemonic e)
+parse_in-phrase e valid bytes =
+    let ws = mnemonic e in
+    let size : length ws ≡ length e / 4 * 3 = length-indices e (sha256 e) (length e / 4 * 3) in
+    let at_least : 16 ≤ length e = grind only (valid) in
+    let some : 0 < length ws = omega only (size, at_least) in
+    let small = index-small e in
+    let wd = words-phrase ws small some in
+    let count : valid_count (length (words (phrase ws))) ≡ true =
+      let n = ap length wd ∙ length-names ws (length ws) ∙ size in
+      let L = length e in
+      let v : valid_count (L / 4 * 3) ≡ true = grind only (valid) in
+      ap valid_count n ∙ v in
+    let found : lookup 0 (words (phrase ws)) [] ≡ Ok ws =
+      ap (λ l. lookup 0 l []) (wd ∙ sym (append-nil (names ws (length ws))))
+      ∙ lookup-names ws small (length ws) omega 0 [] []
+      ∙ ap (λ l. Ok l) (take-length ws) in
+    let sum = checksum-mnemonic e valid bytes in
+    grind_qf only (count, found, sum)
+
+names-head : (ws : List ℕ) (k : ℕ) → (rest : List (List ℕ)) × (names ws (suc k) ≡ word (get_or ws 0 0) ∷ rest)
+names-head ws zero = ([], refl)
+names-head ws (suc k) =
+    let (rest, is) = names-head ws k in
+    (rest ++ [ word (get_or ws (suc k) 0) ], ap (λ l. l ++ [ word (get_or ws (suc k) 0) ]) is)
+
+parse-first : (s : List ℕ) (w : List ℕ) (rest : List (List ℕ)) (x : ℕ) → words s ≡ w ∷ rest → find w ≡ Some x
+    → parse s ≡ parse_in s
+parse-first s w rest x split hit = rw (split, hit) refl
+
+-- And so does the phrase given to `parse`, which takes the language from the first word.
+pub parse-phrase : (e : List ℕ) → valid_entropy (length e) ≡ true → ((i : ℕ) → get_or e i 0 < 256)
+    → parse (phrase (mnemonic e)) ≡ Ok (mnemonic e)
+parse-phrase e valid bytes =
+    let ws = mnemonic e in
+    let size : length ws ≡ length e / 4 * 3 = length-indices e (sha256 e) (length e / 4 * 3) in
+    let at_least : 16 ≤ length e = grind only (valid) in
+    let some : 0 < length ws = omega only (size, at_least) in
+    let m = length ws - 1 in
+    let n : length ws ≡ suc m = omega only some in
+    let (rest, head) = names-head ws m in
+    let split = words-phrase ws (index-small e) some ∙ ap (names ws) n ∙ head in
+    parse-first (phrase ws) (word (get_or ws 0 0)) rest (get_or ws 0 0) split (find-word (get_or ws 0 0) (index-small e 0))
+    ∙ parse_in-phrase e valid bytes

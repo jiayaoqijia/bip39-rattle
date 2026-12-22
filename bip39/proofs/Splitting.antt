@@ -1,0 +1,138 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Splitting a text at white space, and the checksum of a mnemonic.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Splitting ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, length, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.bip39.crate.needs use
+    bits-checksum_holds-overflow_add-start-goal, bits-checksum_holds-overflow_mul-start-goal,
+    bits-checksum_holds-returns-then-word_bit-bit_of-goal, text-split_words-loop-i-preserved-goal,
+    text-split_words-returns-goal
+from Rattle.bip39.specs.Bip39 use checks, checksum_holds, entropy_of, finish, space, split, words
+from Rattle.bip39.specs.Bip39 use word_bit as specs-word_bit, bit_of as specs-bit_of
+from Rattle.bip39.specs.Lemmas use
+    checks-after, empty-of, finish-full, length-bytes_of, split-letter, split-nil, split-skip, split-space
+from native.List use drop, drop-eq-get_or-cons, drop_of_length-le, get_elem?, get_or
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Option use some, some_inj
+from std.Path use ap, refl, sym, ◌∙◌
+
+found_is : (list : List ℕ) (i v : ℕ) → get_elem? list i ≡ some v → v ≡ get_or list i 0
+found_is [] _ _ is = absurd (cc only is)
+found_is (_ ∷ _) zero _ is = some_inj.0 (sym is)
+found_is (_ ∷ list) (suc i) v is = found_is list i v is
+
+moved : (R : List ℕ) {o o' : List (List ℕ)} {c c' : List ℕ} {k k' : ℕ} → o' ≡ o → c' ≡ c → k' ≡ k →
+    o' ++ split k' c' R ≡ o ++ split k c R
+moved R eo ec ek = rw (eo, ec, ek) refl
+
+-- ---- Splitting
+
+pub text-split_words-loop-i-preserved {𝓁} : text-split_words-loop-i-preserved-goal {𝓁}
+text-split_words-loop-i-preserved known =
+    let s : List ℕ = known.args.s.now in
+    let i : ℕ = known.loop-i.i in
+    let O : List (List ℕ) = known.loop-i.out in
+    let C : List ℕ = known.loop-i.cur in
+    let S : ℕ = known.loop-i.skip in
+    let b : ℕ = get_or s i 0 in
+    let R : List ℕ = drop (suc i) s in
+    let at : drop i s ≡ b ∷ R = drop-eq-get_or-cons s i 0 (omega (known.loop-i-test.is, known.len.ensures.value)) in
+    let step : known.if-skip-gt0.out ++ split known.if-skip-gt0.skip known.if-skip-gt0.cur R ≡ O ++ split S C (drop i s) =
+      elim known.if-skip-gt0.branch [
+        inl way ↦
+          moved R way.out-is way.cur-is (way.skip-is ∙ way.skip.is)
+          ∙ ap (λ l. O ++ l) (sym (split-skip S C b R way.if-skip-gt0.is) ∙ ap (split S C) (sym at))
+      | inr way ↦
+          let z : S ≡ 0 = omega way.if-skip-gt0.is in
+          let K : ℕ = way.space_at-k.result in
+          let K_is : K ≡ space (b ∷ R) = way.space_at-k.ensures.value ∙ ap space at in
+          let start : split S C (drop i s) ≡ split 0 C (b ∷ R) = ap (λ n. split n C (drop i s)) z ∙ ap (split 0 C) at in
+          let inner : way.if-k-gt0.out ++ split way.if-k-gt0.skip way.if-k-gt0.cur R ≡ O ++ split S C (drop i s) =
+            elim way.if-k-gt0.branch [
+              inl w2 ↦
+                let spec : split S C (drop i s) ≡ finish C ++ split (K - 1) [] R =
+                  start ∙ split-space C b R (omega (w2.if-k-gt0.is, K_is)) ∙ ap (λ k. finish C ++ split (k - 1) [] R) (sym K_is) in
+                let mid : w2.if-len-gt0.out ++ split (K - 1) w2.if-len-gt0.cur R ≡ O ++ (finish C ++ split (K - 1) [] R) =
+                  elim w2.if-len-gt0.branch [
+                    inl w3 ↦
+                      let full : finish C ≡ [ C ] = finish-full C (omega (w3.if-len-gt0.is, w2.len-then-k-gt0.ensures.value)) in
+                        moved R (w3.out-is ∙ w3.push.ensures.value) (w3.cur-is ∙ w3.new-cur-then-len-gt0.ensures.value) refl
+                        ∙ append_assoc O [ C ] (split (K - 1) [] R)
+                        ∙ ap (λ l. O ++ (l ++ split (K - 1) [] R)) (sym full)
+                  | inr w3 ↦
+                      let empty : C ≡ [] = empty-of C (omega (w3.if-len-gt0.is, w2.len-then-k-gt0.ensures.value)) in
+                        moved R w3.out-is (w3.cur-is ∙ empty) refl
+                        ∙ ap (λ c. O ++ (finish c ++ split (K - 1) [] R)) (sym empty)
+                  ] in
+                  moved R w2.out-is w2.cur-is (w2.skip-is ∙ w2.skip.is) ∙ mid ∙ ap (λ l. O ++ l) (sym spec)
+            | inr w2 ↦
+                let v_is : w2.element-s.value ≡ b = found_is s i w2.element-s.value w2.element-s.is in
+                let spec : split S C (drop i s) ≡ split S (C ++ [ w2.element-s.value ]) R =
+                  start ∙ split-letter C b R (omega (w2.if-k-gt0.is, K_is))
+                  ∙ ap (λ x. split 0 (C ++ [ x ]) R) (sym v_is) ∙ ap (λ n. split n (C ++ [ w2.element-s.value ]) R) (sym z) in
+                  moved R w2.out-is (w2.cur-is ∙ w2.push-else-k-gt0.ensures.value) w2.skip-is ∙ ap (λ l. O ++ l) (sym spec)
+            ] in
+            moved R way.out-is way.cur-is way.skip-is ∙ inner
+      ] in
+    let more : suc i ≡ known.i.result = omega known.i.is in
+      (omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+        ap (λ n. known.if-skip-gt0.out ++ split known.if-skip-gt0.skip known.if-skip-gt0.cur (drop n s)) (sym more)
+        ∙ step ∙ known.loop-i.invariant.1)
+
+pub text-split_words-returns {𝓁} : text-split_words-returns-goal {𝓁}
+text-split_words-returns known =
+    let s : List ℕ = known.args.s.now in
+    let O : List (List ℕ) = known.loop-i.out in
+    let C : List ℕ = known.loop-i.cur in
+    let gone : drop known.loop-i.i s ≡ [] = drop_of_length-le s (omega (known.loop-i-test.is, known.len.ensures.value)) in
+    let rest : O ++ finish C ≡ O ++ split known.loop-i.skip C (drop known.loop-i.i s) =
+      ap (λ l. O ++ l) (sym (split-nil known.loop-i.skip C)) ∙ ap (λ l. O ++ split known.loop-i.skip C l) (sym gone) in
+    let done : O ++ finish C ≡ words s = rest ∙ known.loop-i.invariant.1 in
+    let out : known.if-len-gt0-2.out ≡ O ++ finish C =
+      elim known.if-len-gt0-2.branch [
+        inl way ↦
+          way.out-is ∙ way.push-then-len-gt0.ensures.value
+          ∙ ap (λ l. O ++ l) (sym (finish-full C (omega (way.if-len-gt0-2.is, known.len-2.ensures.value))))
+      | inr way ↦
+          let empty : C ≡ [] = empty-of C (omega (way.if-len-gt0-2.is, known.len-2.ensures.value)) in
+            way.out-is ∙ sym (append-nil O) ∙ ap (λ c. O ++ finish c) (sym empty)
+      ] in
+      out ∙ done
+
+-- ---- The checksum
+
+entropy_size : (ws : List ℕ) → length (entropy_of ws) ≡ length ws / 3 * 4
+entropy_size ws = length-bytes_of ws (length ws / 3 * 4)
+
+pub bits-checksum_holds-overflow_mul-start {𝓁} : bits-checksum_holds-overflow_mul-start-goal {𝓁}
+bits-checksum_holds-overflow_mul-start known =
+    let size = ap length known.entropy_of-entropy.ensures.value ∙ entropy_size known.args.words.now in
+      omega (size, known.len.ensures.value, known.requires, known.wide_words.address_space)
+
+pub bits-checksum_holds-overflow_add-start {𝓁} : bits-checksum_holds-overflow_add-start-goal {𝓁}
+bits-checksum_holds-overflow_add-start known =
+    let size = ap length known.entropy_of-entropy.ensures.value ∙ entropy_size known.args.words.now in
+      omega (size, known.len.ensures.value, known.len-2.ensures.value, known.start.is, known.count.is, known.loop-i-test.is,
+        known.requires, known.wide_words.address_space)
+
+pub bits-checksum_holds-returns-then-word_bit-bit_of {𝓁} : bits-checksum_holds-returns-then-word_bit-bit_of-goal {𝓁}
+bits-checksum_holds-returns-then-word_bit-bit_of known =
+    let ws : List ℕ = known.args.words.now in
+    let inv = known.loop-i.invariant in
+    let i : ℕ = known.loop-i.i in
+    let start : ℕ = known.start.result in
+    let hash : List ℕ = known.SHA256-hash.result in
+    let differ : eqb (specs-word_bit ws (start + i)) (specs-bit_of hash i) ≡ false =
+      grind only (known.word_bit.ensures.value, known.bit_of.ensures.value, known.if-word_bit-bit_of.is) in
+    let at : checks ws start hash (suc i) ≡ false = ap (λ b. b && eqb (specs-word_bit ws (start + i)) (specs-bit_of hash i)) inv.5
+      ∙ ap (λ b. true && b) differ in
+    let all : checks ws start hash known.count.result ≡ false = checks-after ws start hash (suc i) known.count.result
+      (omega known.loop-i-test.is) at in
+    let same : checks ws start hash known.count.result ≡ checksum_holds ws = rw (inv.4, inv.3, inv.2, inv.1) refl in
+      sym all ∙ same

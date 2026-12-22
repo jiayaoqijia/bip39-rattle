@@ -1,0 +1,160 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The words of the list: comparing them, finding them and writing them.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, None, Some, [], cond, eqb, false, length, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.bip39.crate.needs use
+    text-is_word-loop-k-init-goal, text-is_word-loop-k-preserved-goal, text-is_word-overflow_shr-LETTERS-goal,
+    text-is_word-returns-goal, text-is_word-returns-then-LETTERS-word-goal, text-is_word-returns-then-len-len-goal,
+    text-push_word-loop-k-init-goal, text-push_word-loop-k-preserved-goal, text-push_word-overflow_shr-LETTERS-goal,
+    text-push_word-returns-goal, text-phrase_of-loop-i-preserved-goal
+from Rattle.bip39.specs.Bip39 use find, find_from, phrase_of, same, word
+from Rattle.bip39.specs.English use english
+from Rattle.bip39.specs.Lemmas use phrase_of-next, same-drop-step, same-lengths
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from native.List use
+    drop, drop-eq-get_or-cons, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, take, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Option use some, some_inj
+from std.Path use ap, refl, sym, ◌∙◌
+use Rattle.bip39.crate.proofs.Tables as tables
+
+found_is : (list : List ℕ) (i v : ℕ) → get_elem? list i ≡ some v → v ≡ get_or list i 0
+found_is [] _ _ is = absurd (cc only is)
+found_is (_ ∷ _) zero _ is = some_inj.0 (sym is)
+found_is (_ ∷ list) (suc i) v is = found_is list i v is
+
+-- ---- Whether word i is a text
+
+pub text-is_word-returns-then-len-len {𝓁} : text-is_word-returns-then-len-len-goal {𝓁}
+text-is_word-returns-then-len-len known =
+    let n = tables.length-of {𝓁} known.args.i known.element-value.value known.element-value.is in
+      sym (same-lengths (word known.args.i) known.args.word.now
+        (λ e. known.if-len-len.is (omega (n, e, known.len.is, known.len-2.ensures.value))))
+
+pub text-is_word-loop-k-init {𝓁} : text-is_word-loop-k-init-goal {𝓁}
+text-is_word-loop-k-init known =
+    let n = tables.length-of {𝓁} known.args.i known.element-value.value known.element-value.is in
+      (omega, omega (known.if-len-len.is, known.len.is, known.len-2.ensures.value), omega (n, known.len.is), refl)
+
+pub text-is_word-overflow_shr-LETTERS {𝓁} : text-is_word-overflow_shr-LETTERS-goal {𝓁}
+text-is_word-overflow_shr-LETTERS known =
+    let short = tables.short-word {𝓁} known.args.i in
+      omega (known.loop-k-test.is, known.loop-k.invariant.2, short)
+
+pub text-is_word-returns-then-LETTERS-word {𝓁} : text-is_word-returns-then-LETTERS-word-goal {𝓁}
+text-is_word-returns-then-LETTERS-word known =
+    let W : List ℕ = word known.args.i in
+    let w : List ℕ = known.args.word.now in
+    let k : ℕ = known.loop-k.k in
+    let inv = known.loop-k.invariant in
+    let x = tables.letter-of {𝓁} known.args.i known.element-value-2.value k known.element-value-2.is in
+    let y = found_is w k known.element-word.value known.element-word.is in
+    let step = same-drop-step W w k (omega (known.loop-k-test.is, inv.2)) (omega (known.loop-k-test.is, inv.1)) in
+    let differ : eqb (get_or W k 0) (get_or w k 0) ≡ false = grind (x, y, known.if-LETTERS-word.is) in
+      sym (inv.3 ∙ step ∙ ap (λ b. b && same (drop (suc k) W) (drop (suc k) w)) differ)
+
+pub text-is_word-loop-k-preserved {𝓁} : text-is_word-loop-k-preserved-goal {𝓁}
+text-is_word-loop-k-preserved known =
+    let W : List ℕ = word known.args.i in
+    let w : List ℕ = known.args.word.now in
+    let k : ℕ = known.loop-k.k in
+    let inv = known.loop-k.invariant in
+    let x = tables.letter-of {𝓁} known.args.i known.element-value-2.value k known.element-value-2.is in
+    let y = found_is w k known.element-word.value known.element-word.is in
+    let step = same-drop-step W w k (omega (known.loop-k-test.is, inv.2)) (omega (known.loop-k-test.is, inv.1)) in
+    let agree : eqb (get_or W k 0) (get_or w k 0) ≡ true = grind (x, y, known.if-LETTERS-word.is) in
+    let next : known.k.result ≡ suc k = omega known.k.is in
+      (omega (known.k.is, known.loop-k-test.is), inv.1, inv.2,
+        inv.3 ∙ step ∙ ap (λ b. b && same (drop (suc k) W) (drop (suc k) w)) agree
+        ∙ ap (λ n. same (drop n W) (drop n w)) (sym next))
+
+pub text-is_word-returns {𝓁} : text-is_word-returns-goal {𝓁}
+text-is_word-returns known =
+    let W : List ℕ = word known.args.i in
+    let w : List ℕ = known.args.word.now in
+    let k : ℕ = known.loop-k.k in
+    let inv = known.loop-k.invariant in
+    let end_W : drop k W ≡ [] = drop_of_length-le W (omega (known.loop-k-test.is, inv.2)) in
+    let end_w : drop k w ≡ [] = drop_of_length-le w (omega (known.loop-k-test.is, inv.1)) in
+      sym (inv.3 ∙ ap (λ l. same l (drop k w)) end_W ∙ ap (λ l. same [] l) end_w)
+
+-- ---- Finding a word
+
+pub text-push_word-loop-k-init {𝓁} : text-push_word-loop-k-init-goal {𝓁}
+text-push_word-loop-k-init known =
+    let n = tables.length-of {𝓁} known.args.i known.element-value.value known.element-value.is in
+      (omega, omega (n, known.len.is), sym (append-nil known.args.out.old))
+
+pub text-push_word-overflow_shr-LETTERS {𝓁} : text-push_word-overflow_shr-LETTERS-goal {𝓁}
+text-push_word-overflow_shr-LETTERS known =
+    let short = tables.short-word {𝓁} known.args.i in
+      omega (known.loop-k-test.is, known.loop-k.invariant.0, known.loop-k.invariant.1, short)
+
+pub text-push_word-loop-k-preserved {𝓁} : text-push_word-loop-k-preserved-goal {𝓁}
+text-push_word-loop-k-preserved known =
+    let W : List ℕ = word known.args.i in
+    let A : List ℕ = known.args.out.old in
+    let k : ℕ = known.loop-k.k in
+    let inv = known.loop-k.invariant in
+    let inside : k < length W = omega (known.loop-k-test.is, inv.1) in
+    let x : ℕ = get_or W k 0 in
+    let at : get_elem? W k ≡ some x = get_elem?-eq-get_or W 0 inside in
+    let c = tables.letter-of {𝓁} known.args.i known.element-value-2.value k known.element-value-2.is in
+    let small : x < 128 = tables.ascii-word {𝓁} known.args.i k x at in
+    let one : encode (known.element-value-2.value / 2 ^ (8 * k) % 256) ≡ [ x ] = ap encode c ∙ encode_ascii small in
+    let next : take (k + 1) W ≡ take k W ++ [ x ] = take_next W k at in
+    let more : k + 1 ≡ known.k.result = omega known.k.is in
+      (omega (known.k.is, known.loop-k-test.is), inv.1,
+        known.push.ensures.value ∙ ap (λ l. known.loop-k.out ++ l) one
+        ∙ ap (λ l. l ++ [ x ]) inv.2 ∙ append_assoc A (take k W) [ x ]
+        ∙ ap (λ l. A ++ l) (sym next) ∙ ap (λ n. A ++ take n W) more)
+
+pub text-push_word-returns {𝓁} : text-push_word-returns-goal {𝓁}
+text-push_word-returns known =
+    let W : List ℕ = word known.args.i in
+    let inv = known.loop-k.invariant in
+    let all : take known.loop-k.k W ≡ W = take_of_length-le W (omega (known.loop-k-test.is, inv.1)) in
+      known.end-out ∙ inv.2 ∙ ap (λ l. known.args.out.old ++ l) all
+
+-- ---- Writing a phrase
+
+pub text-phrase_of-loop-i-preserved {𝓁} : text-phrase_of-loop-i-preserved-goal {𝓁}
+text-phrase_of-loop-i-preserved known =
+    let ws : List ℕ = known.args.words.now in
+    let i : ℕ = known.loop-i.i in
+    let O : List ℕ = known.loop-i.out in
+    let space : List ℕ = cond (eqb i 0) [] [ 32 ] in
+    let v : ℕ = known.element-words.value in
+    let v_is : v ≡ get_or ws i 0 = found_is ws i v known.element-words.is in
+    let first : known.if-i-gt0.out ≡ O ++ space =
+      elim known.if-i-gt0.branch [
+        inl way ↦
+          let f : eqb i 0 ≡ false = grind only (way.if-i-gt0.is) in
+          let blank : encode 32 ≡ cond (eqb i 0) [] [ 32 ] = encode_ascii {c = 32} omega ∙ ap (λ b. cond b [] [ 32 ]) (sym f) in
+            way.out-is ∙ way.push.ensures.value ∙ ap (λ l. O ++ l) blank
+      | inr way ↦
+          let z : i ≡ 0 = omega way.if-i-gt0.is in
+            way.out-is ∙ sym (append-nil O) ∙ ap (λ n. O ++ cond (eqb n 0) [] [ 32 ]) (sym z)
+      ] in
+    let second : known.if-words-lt2048.out ≡ known.if-i-gt0.out ++ word (get_or ws i 0) =
+      elim known.if-words-lt2048.branch [
+        inl way ↦ way.out-is ∙ way.push_word.ensures.value ∙ ap (λ n. known.if-i-gt0.out ++ word n) v_is
+      | inr way ↦
+          let gone : word (get_or ws i 0) ≡ [] = tables.word-past {𝓁} (get_or ws i 0) (omega (way.if-words-lt2048.is, v_is)) in
+            way.out-is ∙ sym (append-nil known.if-i-gt0.out) ∙ ap (λ l. known.if-i-gt0.out ++ l) (sym gone)
+      ] in
+    let more : suc i ≡ known.i.result = omega known.i.is in
+    let unf : (phrase_of ws i ++ space) ++ word (get_or ws i 0) ≡ phrase_of ws (suc i) = sym (phrase_of-next ws i) in
+      (omega (known.i.is, known.loop-i-test.is),
+        second ∙ ap (λ l. l ++ word (get_or ws i 0)) first
+        ∙ ap (λ l. (l ++ space) ++ word (get_or ws i 0)) known.loop-i.invariant.1
+        ∙ unf ∙ ap (phrase_of ws) more)

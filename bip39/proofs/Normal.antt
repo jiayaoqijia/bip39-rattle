@@ -1,0 +1,74 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A text collected from its NFKD.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Normal ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌
+from Rattle.bip39.crate.needs use
+    normalize_utf8_cow-loop-c-finite-goal, normalize_utf8_cow-loop-c-preserved-goal, normalize_utf8_cow-next-ends-goal,
+    normalize_utf8_cow-returns-goal
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use Appends
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes as TakesBytes, encode, encode_all
+from Rattle.core.specs.Traits.Iterator use Drains, Lifted, Takes, Yields
+from Rattle.core.specs.Traits.Iterator.Drained use then_more
+from Rattle.core.specs.Lemmas.Traits.Iterator use yields_one_more
+from Rattle.core.specs.Traits.Iterator.Ending use endless
+from Rattle.core.specs.Traits.Iterator.Remaining use first_chars
+from Rattle.unicode_normalization.specs use form, nfkd
+from Rattle.unicode_normalization.specs.Iterating use Normalizes, started
+from Rattle.unicode_normalization.specs.Laws.Runs use chars-run
+from Rattle.unicode_normalization.specs.Laws.Steps use finite-source, finite-start
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- What a string took, item by item.
+pub takes-encode : (start so_far xs : List ℕ) → Takes (λ b x. Appends b (encode x)) start xs so_far
+    → so_far ≡ start ++ encode_all xs
+takes-encode start so_far [] same = sym same ∙ sym (append-nil start)
+takes-encode start so_far (x ∷ xs) (next, added, rest) =
+    takes-encode next so_far xs rest ∙ ap (λ l. l ++ encode_all xs) added.0
+    ∙ append_assoc start (encode x) (encode_all xs)
+
+
+pub encode_all-append : (xs ys : List ℕ) → encode_all (xs ++ ys) ≡ encode_all xs ++ encode_all ys
+encode_all-append [] ys = refl
+encode_all-append (x ∷ xs) ys = ap (λ l. encode x ++ l) (encode_all-append xs ys) ∙ sym (append_assoc (encode x) (encode_all xs) (encode_all ys))
+
+pub normalize_utf8_cow-loop-c-finite {𝓁} : normalize_utf8_cow-loop-c-finite-goal {𝓁}
+normalize_utf8_cow-loop-c-finite known =
+    let short : 18 * length known.args.s.now < endless =
+      omega only (known.ranges.s-facts, known.wide_words.address_space) in
+    rw known.nfkd.ensures.value (finite-start first_chars false true known.args.s.now short)
+
+pub normalize_utf8_cow-next-ends {𝓁} : normalize_utf8_cow-next-ends-goal {𝓁}
+normalize_utf8_cow-next-ends known _ =
+    (λ e. finite-source first_chars false known.loop-c.c-iterator known.loop-c.is-finite e, λ _ _. tt)
+
+pub normalize_utf8_cow-returns {𝓁} : normalize_utf8_cow-returns-goal {𝓁}
+unfolding form
+normalize_utf8_cow-returns known =
+    let s = known.args.s.now in
+    let (ys, yields, out) = known.loop-c.invariant in
+    let last = subst (λ r. Normalizes (Lifted {𝓁} (TakesBytes IsFirst)) false known.loop-c.c-iterator r known.borrow-next.new)
+      known.in-None.is known.next.ensures.value in
+    let drains = then_more (Normalizes (Lifted {𝓁} (TakesBytes IsFirst)) false) (started true s) ys known.loop-c.c-iterator [] yields (known.borrow-next.new, last) in
+    let run = chars-run false true s (ys ++ []) drains in
+    out ∙ ap encode_all (sym (append-nil ys) ∙ run)
+
+pub normalize_utf8_cow-loop-c-preserved {𝓁} : normalize_utf8_cow-loop-c-preserved-goal {𝓁}
+normalize_utf8_cow-loop-c-preserved known =
+    let (ys, yields, out) = known.loop-c.invariant in
+    let c = known.in-Some.field-0 in
+    let step = subst (λ r. Normalizes (Lifted {𝓁} (TakesBytes IsFirst)) false known.loop-c.c-iterator r known.borrow-next.new)
+      known.in-Some.is known.next.ensures.value in
+    (ys ++ [ c ], yields_one_more (Normalizes (Lifted {𝓁} (TakesBytes IsFirst)) false) (started true known.args.s.now) ys
+        {next = known.loop-c.c-iterator} {after = known.borrow-next.new} {x = c} yields step,
+      known.push.ensures.value ∙ ap (λ l. l ++ encode c) out
+      ∙ sym (encode_all-append ys [ c ] ∙ ap (λ l. encode_all ys ++ l) (append-nil (encode c))))

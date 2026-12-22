@@ -1,0 +1,69 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The entropy in an array of 33 bytes.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Arrays ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.bip39.specs use bytes_of, entropy_of, number, word_bit
+from Prim.Native.Nat use suc, zero
+from std.Logic use inl, inr, ◌⊎◌
+from Rattle.bip39.specs.Lemmas use length-bytes_of
+from Rattle.bip39.crate.needs use
+    impl-Mnemonic-to_entropy_array-loop-i-preserved-goal, impl-Mnemonic-to_entropy_array-returns-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_same, take_next
+from native.List use
+    get_elem?, length, length-replicate, length-set, replicate, set, take, take-append_of_le, take-length, take-set_of_le
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub copy-step : (out bytes : List ℕ) (i v : ℕ) → i < length out → get_elem? bytes i ≡ some v
+    → take i out ≡ take i bytes → take (i + 1) (set out i v) ≡ take (i + 1) bytes
+copy-step out bytes i v below found same =
+    take_next (set out i v) i (at_set_same out i v below)
+    ∙ ap (λ l. l ++ [ v ]) (take-set_of_le i out i v omega ∙ same)
+    ∙ sym (take_next bytes i found)
+
+-- The first bytes of the bits of the words are the bytes of fewer bits.
+pub take-bytes_of : (ws : List ℕ) (m n : ℕ) → m ≤ n → take m (bytes_of ws n) ≡ bytes_of ws m
+take-bytes_of ws m zero le =
+    let z : m ≡ 0 = omega only le in
+    ap (λ k. take k (bytes_of ws 0)) z ∙ ap (bytes_of ws) (sym z)
+take-bytes_of ws m (suc n) le =
+    let cases : (m ≡ suc n) ⊎ (m ≤ n) = omega only le in
+    elim cases [
+      | inl all ↦
+        ap (λ k. take k (bytes_of ws (suc n))) (all ∙ sym (length-bytes_of ws (suc n)))
+        ∙ take-length (bytes_of ws (suc n)) ∙ ap (bytes_of ws) (sym all)
+      | inr fewer ↦
+        take-append_of_le m (bytes_of ws n) [ number (word_bit ws) (8 * n) 8 ] (omega only (fewer, length-bytes_of ws n))
+        ∙ take-bytes_of ws m n fewer
+    ]
+
+pub impl-Mnemonic-to_entropy_array-loop-i-preserved {𝓁} : impl-Mnemonic-to_entropy_array-loop-i-preserved-goal {𝓁}
+impl-Mnemonic-to_entropy_array-loop-i-preserved known =
+    let (le, out_len, bytes_len, bytes_is, few, same) = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let below : i < length known.loop-i.out = omega only (known.loop-i-test.is, out_len) in
+    let found : get_elem? known.bytes_of-bytes.result i ≡ some known.element-value.value =
+      ap (λ l. get_elem? l i) (sym known.deref-out.ensures.value) ∙ known.element-value.is in
+    (omega only (known.loop-i-test.is, known.i.is), length-set known.loop-i.out i _ ∙ out_len, bytes_len, bytes_is, few,
+      rw known.i.is (copy-step known.loop-i.out known.bytes_of-bytes.result i known.element-value.value below found same))
+
+pub impl-Mnemonic-to_entropy_array-returns {𝓁} : impl-Mnemonic-to_entropy_array-returns-goal {𝓁}
+impl-Mnemonic-to_entropy_array-returns known _ =
+    let (le, out_len, bytes_len, bytes_is, few, same) = known.loop-i.invariant in
+    let words = known.args.self.now.words in
+    let at_end : known.loop-i.i ≡ 33 = omega only (le, known.loop-i-test.is) in
+    let whole : known.loop-i.out ≡ bytes_of words 33 =
+      sym (take-length known.loop-i.out) ∙ ap (λ n. take n known.loop-i.out) (out_len ∙ sym at_end) ∙ same
+      ∙ ap (λ n. take n known.bytes_of-bytes.result) (at_end ∙ sym bytes_len) ∙ take-length known.bytes_of-bytes.result
+      ∙ bytes_is in
+    let count : known.len-2.result ≡ length words = known.len-2.ensures.value in
+    let n = length words / 3 * 4 in
+    (whole, ap (λ c. c / 3 * 4) count,
+      ap (λ c. take (c / 3 * 4) known.loop-i.out) count ∙ ap (take n) whole
+      ∙ take-bytes_of words n 33 (omega only (few)))

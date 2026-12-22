@@ -1,0 +1,144 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Finding a word by halves: the keys of the list ascend, so a key is in one place at most, and the word there is the
+-- only one that can match.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Search {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ◌&&◌, ◌∷◌, ◌≡◌
+from Rattle.bip39.crate.contracts {𝓁} use english-KEYS-value
+from Rattle.bip39.crate.needs use
+    text-find_word-loop-lo-preserved-goal, text-find_word-returns-else-is_word-goal, text-find_word-returns-goal,
+    text-find_word-returns-then-is_word-goal
+from Rattle.bip39.specs.Bip39 use find, find_from, same, word
+from Rattle.bip39.specs.English use english
+from Rattle.bip39.specs.Table use ascending, key, keys
+from Rattle.bip39.specs.Order use
+    ascending-lt, english-size, find-at, find-none, key-at, keys-ascend, length-keys, match-key, one-place, same-eq
+from native.List use get_elem?, get_elem?-eq-get_or, get_or
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Option use some, some_inj
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub keys-are : english-KEYS-value ≡ keys english
+unfolding english
+keys-are = refl
+
+-- No word matches a key that isn't in the list.
+pub no-match : (w : List ℕ) → ((j : ℕ) → j < 2048 → get_or (keys english) j 0 ≢ key w) → find w ≡ None
+no-match w apart =
+    find-none 0 english w λ j below.
+      let inside : j < 2048 = omega only (below, english-size) in
+      let decided : (same (word j) w ≡ true) ⊎ (same (word j) w ≡ false) = grind_qf in
+      elim decided [
+        | inl hit ↦ absurd (apart j inside (match-key j w inside hit))
+        | inr miss ↦ miss
+      ]
+
+-- No word matches if the only place with the key doesn't.
+pub none-but : (m : ℕ) (w : List ℕ) → m < 2048 → get_or (keys english) m 0 ≡ key w → same (word m) w ≡ false
+    → find w ≡ None
+none-but m w inside at miss =
+    find-none 0 english w λ j below.
+      let j_in : j < 2048 = omega only (below, english-size) in
+      let decided : (same (word j) w ≡ true) ⊎ (same (word j) w ≡ false) = grind_qf in
+      elim decided [
+        | inl hit ↦
+          let here : j ≡ m = one-place j m j_in inside (match-key j w j_in hit ∙ sym at) in
+          absurd (cc only (subst (λ p. same (word p) w ≡ true) here hit, miss))
+        | inr nope ↦ nope
+      ]
+
+-- The key at a place of the table.
+key-of-place : (mid v : ℕ) → mid < 2048 → get_elem? english-KEYS-value mid ≡ Some v → v ≡ get_or (keys english) mid 0
+key-of-place mid v inside found =
+    let size : length (keys english) ≡ 2048 = length-keys english ∙ english-size in
+    let at : get_elem? (keys english) mid ≡ some (get_or (keys english) mid 0) =
+      get_elem?-eq-get_or (keys english) 0 (omega only (inside, size)) in
+    sym (some_inj.0 (sym (sym (ap (λ l. get_elem? l mid) (sym keys-are) ∙ found) ∙ at)))
+
+pub text-find_word-loop-lo-preserved : text-find_word-loop-lo-preserved-goal {𝓁}
+text-find_word-loop-lo-preserved known =
+    let (le, top, below, above) = known.loop-lo.invariant in
+    let mid = known.mid.result in
+    let inside : mid < 2048 = omega only (known.loop-lo-test.is, known.mid.is, top) in
+    let v_is = key-of-place mid known.element-value.value inside known.element-value.is in
+    let size : length (keys english) ≡ 2048 = length-keys english ∙ english-size in
+    elim known.if-here-k.branch [
+      | inl way ↦
+        (omega only (way.lo-is, way.lo.is, way.hi-is, known.mid.is, known.loop-lo-test.is),
+        omega only (way.hi-is, top),
+        λ j lt.
+          let cases : (j < mid) ⊎ (j ≡ mid) = omega only (lt, way.lo-is, way.lo.is) in
+          elim cases [
+            | inl before ↦
+              omega only (ascending-lt (keys english) j mid keys-ascend before (omega only (inside, size)), v_is,
+                way.if-here-k.is)
+            | inr here ↦
+              subst (λ p. get_or (keys english) p 0 < known.key_of-k.result) (sym here) (omega only (v_is, way.if-here-k.is))
+          ],
+        λ j high inside_j. above j (omega only (high, way.hi-is)) inside_j)
+      | inr way ↦
+        (omega only (way.lo-is, way.hi-is, known.mid.is, known.loop-lo-test.is),
+        omega only (way.hi-is, inside),
+        λ j lt. below j (omega only (lt, way.lo-is)),
+        λ j high inside_j.
+          let cases : (mid < j) ⊎ (j ≡ mid) = omega only (high, way.hi-is) in
+          elim cases [
+            | inl after ↦
+              omega only (ascending-lt (keys english) mid j keys-ascend after (omega only (inside_j, size)), v_is,
+                way.if-k-here.is)
+            | inr here ↦
+              subst (λ p. known.key_of-k.result < get_or (keys english) p 0) (sym here) (omega only (v_is, way.if-k-here.is))
+          ])
+    ]
+
+pub text-find_word-returns-then-is_word : text-find_word-returns-then-is_word-goal {𝓁}
+text-find_word-returns-then-is_word known =
+    let (le, top, below, above) = known.loop-lo.invariant in
+    let mid = known.mid.result in
+    let w = known.args.word.now in
+    let inside : mid < 2048 = omega only (known.loop-lo-test.is, known.mid.is, top) in
+    let v_is = key-of-place mid known.element-value.value inside known.element-value.is in
+    let at : get_or (keys english) mid 0 ≡ key w =
+      omega only (v_is, known.if-here-k.is, known.if-k-here.is, known.key_of-k.ensures.value) in
+    let hit : same (word mid) w ≡ true = sym known.is_word.ensures.value ∙ known.if-is_word.is in
+    let first = find-at 0 english w mid (omega only (inside, english-size))
+      (λ j lt.
+        let decided : (same (word j) w ≡ true) ⊎ (same (word j) w ≡ false) = grind_qf in
+        elim decided [
+          | inl other ↦
+            let here : j ≡ mid =
+              one-place j mid (omega only (lt, inside)) inside (match-key j w (omega only (lt, inside)) other ∙ sym at) in
+            absurd (omega only (here, lt))
+          | inr nope ↦ nope
+        ])
+      hit in
+    let zero_plus : 0 + mid ≡ mid = omega in
+    sym (first ∙ ap Some zero_plus)
+
+pub text-find_word-returns-else-is_word : text-find_word-returns-else-is_word-goal {𝓁}
+text-find_word-returns-else-is_word known =
+    let (le, top, below, above) = known.loop-lo.invariant in
+    let mid = known.mid.result in
+    let w = known.args.word.now in
+    let inside : mid < 2048 = omega only (known.loop-lo-test.is, known.mid.is, top) in
+    let v_is = key-of-place mid known.element-value.value inside known.element-value.is in
+    let at : get_or (keys english) mid 0 ≡ key w =
+      omega only (v_is, known.if-here-k.is, known.if-k-here.is, known.key_of-k.ensures.value) in
+    let miss : same (word mid) w ≡ false = sym known.is_word.ensures.value ∙ known.if-is_word.is in
+    sym (none-but mid w inside at miss)
+
+pub text-find_word-returns : text-find_word-returns-goal {𝓁}
+text-find_word-returns known =
+    let (le, top, below, above) = known.loop-lo.invariant in
+    let w = known.args.word.now in
+    sym (no-match w λ j inside same_key.
+      let cases : (j < known.loop-lo.lo) ⊎ (known.loop-lo.hi ≤ j) = omega only (known.loop-lo-test.is, le) in
+      elim cases [
+        | inl lt ↦ absurd (omega only (below j lt, same_key, known.key_of-k.ensures.value))
+        | inr ge ↦ absurd (omega only (above j ge inside, same_key, known.key_of-k.ensures.value))
+      ])

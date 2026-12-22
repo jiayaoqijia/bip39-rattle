@@ -1,0 +1,62 @@
+// Copyright 2026 The bip39-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The words of 16 bytes of entropy, the seed of a phrase, and a phrase with a wrong checksum. The contracts of
+//! `words_of` and `seed_of` are proved from those of the library.
+
+#![targets("x86_64-linux")]
+
+use bip39::{Error, Mnemonic};
+
+ghost { from Rattle.bip39.specs use from_entropy, parse, phrase, seed };
+
+/// The phrase of some entropy.
+#[total]
+fn words_of(entropy: &[u8]) -> Result<String, Error>
+    ensures { (ws : _) → from_entropy entropy.now ≡ Ok ws → result ≡ Ok (phrase ws) }
+{
+    match Mnemonic::from_entropy(entropy) {
+        Ok(m) => Ok(m.to_string()),
+        Err(e) => Err(e),
+    }
+}
+
+/// The seed of a phrase, if its words and checksum are right.
+#[total]
+fn seed_of(text: &str, passphrase: &str) -> Option<[u8; 64]>
+    ensures { (ws : _) → parse text.now ≡ Ok ws → result ≡ Some (seed ws passphrase.now) }
+{
+    match Mnemonic::parse_normalized(text) {
+        Ok(m) => Some(m.to_seed_normalized(passphrase)),
+        Err(_) => None,
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let digits = b"0123456789abcdef";
+    let mut out = String::new();
+    for &byte in bytes {
+        out.push(digits[(byte >> 4) as usize] as char);
+        out.push(digits[(byte & 15) as usize] as char);
+    }
+    out
+}
+
+#[unconfined]
+fn main() {
+    let entropy = [0u8; 16];
+    match words_of(&entropy) {
+        Ok(text) => println!("words: {}", text),
+        Err(e) => println!("error: {}", e),
+    }
+    let text = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    match seed_of(text, "TREZOR") {
+        Some(seed) => println!("seed: {}", hex(&seed)),
+        None => println!("no seed"),
+    }
+    let wrong = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
+    match Mnemonic::parse_normalized(wrong) {
+        Ok(_) => println!("accepted"),
+        Err(e) => println!("twelve abandons: {}", e),
+    }
+}

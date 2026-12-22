@@ -1,0 +1,191 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- BIP-39, for the English word list. Entropy, a hash and a text are lists of bytes. A mnemonic is the list of the
+-- numbers of its words in the word list, each below 2048. Nothing here was written from the code.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take, true,
+    ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.bip39.specs.English use english
+from Rattle.bip39.specs.Seed use f
+from Rattle.bip39.types use BadEntropyBitCount, BadWordCount, Error, InvalidChecksum, UnknownWord
+from Rattle.sha256.specs use sha256
+from native.List use get_or
+
+-- ---- From entropy to words
+
+-- Bit k of a string of bytes, counted from the most significant bit of the first byte
+abbrev pub bit_of : List ℕ → ℕ → ℕ
+bit_of bytes k = get_or bytes (k / 8) 0 / 2 ^ (7 - k % 8) % 2
+
+-- The number that `n` bits make, from bit `start` on, the first bit the most significant
+abbrev pub number : (ℕ → ℕ) → ℕ → ℕ → ℕ
+number bit start zero = 0
+number bit start (suc n) = number bit start n * 2 + bit (start + n)
+
+-- The bits that the words come from: the entropy `e`, then as many bits of its hash `h` as there are after it
+abbrev pub ent_bit : List ℕ → List ℕ → ℕ → ℕ
+ent_bit e h k = cond (ltb k (8 * length e)) (bit_of e k) (bit_of h (k - 8 * length e))
+
+-- The first `n` words: each takes the next 11 bits
+abbrev pub indices : List ℕ → List ℕ → ℕ → List ℕ
+indices e h zero = []
+indices e h (suc n) = indices e h n ++ [ number (ent_bit e h) (11 * n) 11 ]
+
+-- The entropy has to be of 128 to 256 bits, a multiple of 32
+abbrev pub valid_entropy : ℕ → Bool
+valid_entropy bytes = eqb (bytes % 4) 0 && leb 16 bytes && leb bytes 32
+
+-- The mnemonic of the entropy: its bits and the first ENT / 32 bits of its SHA-256, 11 bits for each word. That makes
+-- ENT / 32 * 3 words, or 3 for each 4 bytes.
+abbrev pub mnemonic : List ℕ → List ℕ
+mnemonic e = indices e (sha256 e) (length e / 4 * 3)
+
+-- What `from_entropy` gives. The count of bits in the error wraps at 2 ^ 64, as in a release build of the crate.
+abbrev pub from_entropy : List ℕ → Result (List ℕ) Error
+from_entropy e =
+  cond (valid_entropy (length e)) (Ok (mnemonic e)) (Err (BadEntropyBitCount (8 * length e % 2 ^ 64)))
+
+-- ---- From words to entropy
+
+-- Bit k of the words, each of 11 bits, the most significant first
+abbrev pub word_bit : List ℕ → ℕ → ℕ
+word_bit ws k = get_or ws (k / 11) 0 / 2 ^ (10 - k % 11) % 2
+
+-- The first `n` bytes that the bits of the words make
+abbrev pub bytes_of : List ℕ → ℕ → List ℕ
+bytes_of ws zero = []
+bytes_of ws (suc n) = bytes_of ws n ++ [ number (word_bit ws) (8 * n) 8 ]
+
+-- The entropy: 4 bytes for each 3 words
+abbrev pub entropy_of : List ℕ → List ℕ
+entropy_of ws = bytes_of ws (length ws / 3 * 4)
+
+-- Whether the `n` bits of the words from `start` on are the first `n` bits of `h`
+abbrev pub checks : List ℕ → ℕ → List ℕ → ℕ → Bool
+checks ws start h zero = true
+checks ws start h (suc n) = checks ws start h n && eqb (word_bit ws (start + n)) (bit_of h n)
+
+-- Whether the bits after the entropy are the first bits of its SHA-256, one for each 4 bytes of entropy
+abbrev pub checksum_holds : List ℕ → Bool
+checksum_holds ws = checks ws (8 * length (entropy_of ws)) (sha256 (entropy_of ws)) (length (entropy_of ws) / 4)
+
+-- ---- Text
+
+-- Word i of the list, or nothing past its end
+abbrev pub word : ℕ → List ℕ
+word i = get_or english i []
+
+-- The first `n` words with a space between two
+abbrev pub phrase_of : List ℕ → ℕ → List ℕ
+phrase_of ws zero = []
+phrase_of ws (suc n) = phrase_of ws n ++ cond (eqb n 0) [] [ 32 ] ++ word (get_or ws n 0)
+
+-- The text of a mnemonic
+abbrev pub phrase : List ℕ → List ℕ
+phrase ws = phrase_of ws (length ws)
+
+-- ASCII's white space: tab, line feed, vertical tab, form feed, carriage return and space
+abbrev pub ascii_space : ℕ → Bool
+ascii_space b = (leb 9 b && leb b 13) || eqb b 32
+
+-- U+0085 and U+00A0 in UTF-8
+abbrev pub two_space : ℕ → ℕ → Bool
+two_space a b = eqb a 0xC2 && (eqb b 0x85 || eqb b 0xA0)
+
+-- U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000 in UTF-8
+abbrev pub three_space : ℕ → ℕ → ℕ → Bool
+three_space a b c =
+  (eqb a 0xE1 && eqb b 0x9A && eqb c 0x80)
+  || (eqb a 0xE2 && eqb b 0x80 && ((leb 0x80 c && leb c 0x8A) || eqb c 0xA8 || eqb c 0xA9 || eqb c 0xAF))
+  || (eqb a 0xE2 && eqb b 0x81 && eqb c 0x9F)
+  || (eqb a 0xE3 && eqb b 0x80 && eqb c 0x80)
+
+-- How many bytes the white space at the start of a text takes, or 0. These are the characters of Unicode's property
+-- White_Space, which Rust's `split_whitespace` splits at. 256 stands for no byte.
+abbrev pub space : List ℕ → ℕ
+space s =
+  cond (ascii_space (get_or s 0 256)) 1
+    (cond (two_space (get_or s 0 256) (get_or s 1 256)) 2
+      (cond (three_space (get_or s 0 256) (get_or s 1 256) (get_or s 2 256)) 3 0))
+
+-- The word `cur` if it has begun
+abbrev pub finish : List ℕ → List (List ℕ)
+finish [] = []
+finish (b ∷ bs) = [ b ∷ bs ]
+
+-- The words of a text after the word `cur` that has begun, where `skip` bytes of white space are still to come
+abbrev pub split : ℕ → List ℕ → List ℕ → List (List ℕ)
+split skip cur [] = finish cur
+split (suc skip) cur (b ∷ rest) = split skip cur rest
+split zero cur (b ∷ rest) =
+  cond (ltb 0 (space (b ∷ rest)))
+    (finish cur ++ split (space (b ∷ rest) - 1) [] rest)
+    (split zero (cur ++ [ b ]) rest)
+
+-- The words of a text, which white space parts
+abbrev pub words : List ℕ → List (List ℕ)
+words s = split 0 [] s
+
+-- Whether two texts are the same
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (a ∷ xs) (b ∷ ys) = eqb a b && same xs ys
+same _ _ = false
+
+-- The number of a word in the list `ws`, which starts at `i`
+abbrev pub find_from : ℕ → List (List ℕ) → List ℕ → Option ℕ
+find_from i [] w = None
+find_from i (x ∷ xs) w = cond (same x w) (Some i) (find_from (suc i) xs w)
+
+-- The number of a word in the English list
+abbrev pub find : List ℕ → Option ℕ
+find w = find_from 0 english w
+
+-- The numbers of the words, after `found`; or the place of the first word that isn't in the list, where `i` is the
+-- place of the first of `ws`
+abbrev pub lookup : ℕ → List (List ℕ) → List ℕ → Result (List ℕ) ℕ
+lookup i [] found = Ok found
+lookup i (w ∷ ws) found = elim (find w) [ None ↦ Err i | Some x ↦ lookup (suc i) ws (found ++ [ x ]) ]
+
+-- 12, 15, 18, 21 or 24 words
+abbrev pub valid_count : ℕ → Bool
+valid_count n = leb 12 n && eqb (n % 3) 0 && leb n 24
+
+-- What `parse_in_normalized` gives: the words have to be as many as BIP-39 allows, all in the list, and with a
+-- checksum that holds.
+abbrev pub parse_in : List ℕ → Result (List ℕ) Error
+parse_in s =
+  cond (valid_count (length (words s)))
+    (elim (lookup 0 (words s) []) [
+      | Err i ↦ Err (UnknownWord i)
+      | Ok ws ↦ cond (checksum_holds ws) (Ok ws) (Err InvalidChecksum)
+    ])
+    (Err (BadWordCount (length (words s))))
+
+-- What `parse_in_normalized` gives without the checksum
+abbrev pub parse_unchecked : List ℕ → Result (List ℕ) Error
+parse_unchecked s =
+  cond (valid_count (length (words s)))
+    (elim (lookup 0 (words s) []) [ Err i ↦ Err (UnknownWord i) | Ok ws ↦ Ok ws ])
+    (Err (BadWordCount (length (words s))))
+
+-- What `parse_normalized` gives. It first looks for the language of the first word, and English is the only one here.
+abbrev pub parse : List ℕ → Result (List ℕ) Error
+parse s = elim (words s) [
+  | [] ↦ Err (BadWordCount 0)
+  | w ∷ rest ↦ elim (find w) [ None ↦ Err (UnknownWord 0) | Some x ↦ parse_in s ]
+]
+
+-- ---- The seed
+
+-- "mnemonic" in ASCII, which comes before the passphrase in the salt
+abbrev pub salt_prefix : List ℕ
+salt_prefix = [ 109, 110, 101, 109, 111, 110, 105, 99 ]
+
+-- The seed: PBKDF2 with HMAC-SHA-512 of the text, with "mnemonic" and the passphrase as the salt, 2048 rounds and 64
+-- bytes
+abbrev pub seed : List ℕ → List ℕ → List ℕ
+seed ws passphrase = f (phrase ws) (salt_prefix ++ passphrase) 2048 1

@@ -1,0 +1,131 @@
+// Copyright 2026 The bip39-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The bits of entropy and of words, 8 and 11 at a time.
+
+use sha256::SHA256;
+
+/// Bit `k` of the bytes, counted from the most significant bit of the first; 0 past the end.
+fn bit_of(bytes: &[u8], k: usize) -> usize
+    ensures { result ≡ specs.bit_of bytes.now k }
+{
+    if k / 8 < bytes.len() {
+        (bytes[k / 8] as usize >> (7 - k % 8)) % 2
+    } else {
+        0
+    }
+}
+
+/// Bit `k` of the entropy, and then of its hash.
+fn ent_bit(entropy: &[u8], hash: &[u8; 32], k: usize) -> usize
+    ensures { result ≡ specs.ent_bit entropy.now hash.now k }
+{
+    if k / 8 < entropy.len() {
+        bit_of(entropy, k)
+    } else {
+        bit_of(hash, k - 8 * entropy.len())
+    }
+}
+
+/// The number of word `i`.
+fn index_at(entropy: &[u8], hash: &[u8; 32], i: usize) -> u16
+    requires { i < 24 }
+    ensures { result ≡ specs.number (specs.ent_bit entropy.now hash.now) (11 * i) 11 }
+{
+    let mut n: usize = 0;
+    let mut j = 0;
+    while j < 11 {
+        n = n * 2 + ent_bit(entropy, hash, 11 * i + j);
+        j += 1;
+    }
+    n as u16
+}
+
+/// The words of entropy of 4 to 32 bytes.
+pub(crate) fn mnemonic_of(entropy: &[u8]) -> Vec<u16>
+    requires { length entropy.now ≤ 32 }
+    ensures { result ≡ specs.mnemonic entropy.now }
+{
+    let hash = SHA256(entropy);
+    let count = entropy.len() / 4 * 3;
+    let mut out: Vec<u16> = Vec::new();
+    let mut i = 0;
+    while i < count {
+        out.push(index_at(entropy, &hash, i));
+        i += 1;
+    }
+    out
+}
+
+/// Bit `k` of the words, each of 11 bits; 0 past the end.
+fn word_bit(words: &[u16], k: usize) -> usize
+    ensures { result ≡ specs.word_bit words.now k }
+{
+    if k / 11 < words.len() {
+        (words[k / 11] as usize >> (10 - k % 11)) % 2
+    } else {
+        0
+    }
+}
+
+/// Byte `b` that the bits of the words make.
+fn byte_at(words: &[u16], b: usize) -> u8
+    requires { b < 64 }
+    ensures { result ≡ specs.number (specs.word_bit words.now) (8 * b) 8 }
+{
+    let mut n: usize = 0;
+    let mut j = 0;
+    while j < 8 {
+        n = n * 2 + word_bit(words, 8 * b + j);
+        j += 1;
+    }
+    n as u8
+}
+
+/// The entropy of the words: 4 bytes for each 3 words.
+pub(crate) fn entropy_of(words: &[u16]) -> Vec<u8>
+    requires { length words.now ≤ 24 }
+    ensures { result ≡ specs.entropy_of words.now }
+{
+    let count = words.len() / 3 * 4;
+    let mut out: Vec<u8> = Vec::new();
+    let mut b = 0;
+    while b < count {
+        out.push(byte_at(words, b));
+        b += 1;
+    }
+    out
+}
+
+/// The first `count` bytes that the bits of the words make, with zeros after the last word.
+pub(crate) fn bytes_of(words: &[u16], count: usize) -> Vec<u8>
+    requires { count ≤ 64 }
+    ensures { result ≡ specs.bytes_of words.now count }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut b = 0;
+    while b < count {
+        out.push(byte_at(words, b));
+        b += 1;
+    }
+    out
+}
+
+/// Whether the bits after the entropy are the first bits of its SHA-256.
+pub(crate) fn checksum_holds(words: &[u16]) -> bool
+    requires { length words.now ≤ 24 }
+    ensures { result ≡ specs.checksum_holds words.now }
+{
+    let entropy = entropy_of(words);
+    let hash = SHA256(&entropy);
+    let start = 8 * entropy.len();
+    let count = entropy.len() / 4;
+    let mut i = 0;
+    while i < count {
+        if word_bit(words, start + i) != bit_of(&hash, i) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

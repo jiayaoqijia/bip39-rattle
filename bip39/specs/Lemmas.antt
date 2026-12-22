@@ -1,0 +1,198 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on the definitions, at plain variables.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌,
+    ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Prim.Native.Nat use bit_xor
+from Rattle.bip39.specs.Bip39 use phrase_of, word, bit_of, bytes_of, checks, finish, number, same, space, split, word_bit
+from native.List use length-append
+from std.Logic use inr, ◌⊎◌
+from Rattle.bip39.specs.Seed use f, prf, u, xor
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_written
+from Rattle.bip39.specs.Table use ascii, fit, lengths_of, pack, packed
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, utf8_append, utf8_empty, utf8_encode
+from native.List use drop-eq-get_or-cons, get_elem?, get_or, set, take_of_length-le
+from std.Option use some
+from native.Nat use div-div-eq-div-mul, div-one, pow-add, zero-div
+from std.List use append_assoc
+from std.Logic use inl
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- The table of words
+
+pub pack-at : (ws : List (List ℕ)) (i : ℕ) → get_or (packed ws) i 0 ≡ pack (get_or ws i [])
+pack-at [] i = refl
+pack-at (w ∷ ws) zero = refl
+pack-at (w ∷ ws) (suc i) = pack-at ws i
+
+pub byte-of-pack : (bs : List ℕ) (k : ℕ) → ascii bs ≡ true → pack bs / 2 ^ (8 * k) % 256 ≡ get_or bs k 0
+byte-of-pack [] k all = ap (λ y. y % 256) (zero-div (2 ^ (8 * k)))
+byte-of-pack (b ∷ bs) zero all =
+    let low : b < 128 = grind all in
+    let one : 2 ^ (8 * 0) ≡ 1 = refl in
+    let first : get_or (b ∷ bs) 0 0 ≡ b = refl in
+    let low_byte : (b + 256 * pack bs) % 256 ≡ b = omega low in
+      ap (λ y. (b + 256 * pack bs) / y % 256) one ∙ ap (λ y. y % 256) (div-one (b + 256 * pack bs)) ∙ low_byte
+      ∙ sym first
+byte-of-pack (b ∷ bs) (suc k) all =
+    let low : b < 128 = grind all in
+    let at : 8 * suc k ≡ 8 + 8 * k = omega in
+    let p : 2 ^ (8 * suc k) ≡ 256 * 2 ^ (8 * k) = ap (λ n. 2 ^ n) at ∙ pow-add 2 8 (8 * k) in
+    let down : (b + 256 * pack bs) / 256 ≡ pack bs = omega low in
+    let d : (b + 256 * pack bs) / (256 * 2 ^ (8 * k)) ≡ pack bs / 2 ^ (8 * k) =
+      sym (div-div-eq-div-mul (b + 256 * pack bs) 256 (2 ^ (8 * k))) ∙ ap (λ y. y / 2 ^ (8 * k)) down in
+      ap (λ y. (b + 256 * pack bs) / y % 256) p ∙ ap (λ y. y % 256) d ∙ byte-of-pack bs k (grind all)
+
+pub length-fit : (ws : List (List ℕ)) (i : ℕ) → fit ws ≡ true → get_or (lengths_of ws) i 0 ≤ 8
+length-fit [] i fits = omega
+length-fit (w ∷ ws) zero fits = grind
+length-fit (w ∷ ws) (suc i) fits = length-fit ws i grind
+
+pub ascii-fit : (ws : List (List ℕ)) (i : ℕ) → fit ws ≡ true → ascii (get_or ws i []) ≡ true
+ascii-fit [] i fits = refl
+ascii-fit (w ∷ ws) zero fits = grind
+ascii-fit (w ∷ ws) (suc i) fits = ascii-fit ws i grind
+
+pub ascii-utf8 : (bs : List ℕ) → ascii bs ≡ true → IsUtf8 bs
+ascii-utf8 [] all = utf8_empty
+ascii-utf8 (b ∷ bs) all =
+    let low : b < 128 = grind all in
+    let one : encode b ≡ [ b ] = encode_ascii low in
+      subst IsUtf8 (ap (λ l. l ++ bs) one)
+        (utf8_append (utf8_encode b (inl omega)) (ascii-utf8 bs (grind all)))
+
+pub length-at : (ws : List (List ℕ)) (i : ℕ) → get_or (lengths_of ws) i 0 ≡ length (get_or ws i [])
+length-at [] i = refl
+length-at (w ∷ ws) zero = refl
+length-at (w ∷ ws) (suc i) = length-at ws i
+
+pub ascii-at : (bs : List ℕ) (k v : ℕ) → ascii bs ≡ true → get_elem? bs k ≡ Some v → v < 128
+ascii-at [] k v all found = absurd cc
+ascii-at (b ∷ bs) zero v all found =
+    let same : b ≡ v = cc in
+    let low : b < 128 = grind all in
+      omega (same, low)
+ascii-at (b ∷ bs) (suc k) v all found = ascii-at bs k v (grind all) found
+
+-- ---- Comparing texts
+
+pub same-lengths : (a b : List ℕ) → ¬ (length a ≡ length b) → same a b ≡ false
+same-lengths [] [] differ = absurd (differ refl)
+same-lengths [] (y ∷ ys) differ = refl
+same-lengths (x ∷ xs) [] differ = refl
+same-lengths (x ∷ xs) (y ∷ ys) differ =
+    let rest : same xs ys ≡ false = same-lengths xs ys (λ e. differ (omega e)) in grind rest
+
+pub same-drop-step : (a b : List ℕ) (k : ℕ) → k < length a → k < length b →
+    same (drop k a) (drop k b) ≡ (eqb (get_or a k 0) (get_or b k 0) && same (drop (suc k) a) (drop (suc k) b))
+same-drop-step a b k in_a in_b = rw (drop-eq-get_or-cons a k 0 in_a, drop-eq-get_or-cons b k 0 in_b) refl
+
+-- ---- PBKDF2: the exclusive or, a byte at a time. From scrypt-rattle.
+
+pub xor-none : (out a b : List ℕ) → take 0 out ≡ xor (take 0 a) (take 0 b)
+unfolding xor
+xor-none out a b = refl
+
+xor-next : (a b : List ℕ) (i x y : ℕ) → get_elem? a i ≡ some x → get_elem? b i ≡ some y →
+    xor (take (suc i) a) (take (suc i) b) ≡ xor (take i a) (take i b) ++ [ bit_xor x y ]
+unfolding xor
+xor-next [] b i x y is_x is_y = absurd cc
+xor-next (a0 ∷ a) [] i x y is_x is_y = absurd cc
+xor-next (a0 ∷ a) (b0 ∷ b) zero x y is_x is_y = cc
+xor-next (a0 ∷ a) (b0 ∷ b) (suc i) x y is_x is_y = ap (λ rest. bit_xor a0 b0 ∷ rest) (xor-next a b i x y is_x is_y)
+
+pub xor-step : (out a b : List ℕ) (i x y : ℕ) → i < length out → get_elem? a i ≡ some x → get_elem? b i ≡ some y →
+    take i out ≡ xor (take i a) (take i b) →
+    take (i + 1) (set out i (bit_xor x y)) ≡ xor (take (i + 1) a) (take (i + 1) b)
+xor-step out a b i x y below is_x is_y so_far =
+    let at : i + 1 ≡ suc i = omega in
+      rw at
+        (take_written out i (bit_xor x y) below
+        ∙ ap (λ l. l ++ [ bit_xor x y ]) so_far
+        ∙ sym (xor-next a b i x y is_x is_y))
+
+pub xor-done : (out a b : List ℕ) (n : ℕ) → length out ≤ n → length a ≤ n → length b ≤ n →
+    take n out ≡ xor (take n a) (take n b) → out ≡ xor a b
+xor-done out a b n all_out all_a all_b is =
+    sym (take_of_length-le out all_out) ∙ is ∙ λ i. xor (take_of_length-le a all_a i) (take_of_length-le b all_b i)
+
+-- ---- PBKDF2: the sums of a block. From scrypt-rattle.
+
+pub f-zero : (P S : List ℕ) (i : ℕ) → f P S 0 i ≡ f P S 1 i
+unfolding f
+f-zero P S i = refl
+
+pub f-one : (P S : List ℕ) (i : ℕ) → f P S 1 i ≡ u P S i 1
+unfolding f
+f-one P S i = refl
+
+pub f-next : (P S : List ℕ) (j i : ℕ) → 1 ≤ j → f P S (suc j) i ≡ xor (f P S j i) (u P S i (suc j))
+unfolding f
+f-next P S zero i positive = absurd omega
+f-next P S (suc c) i positive = refl
+
+pub u-next : (P S : List ℕ) (i j : ℕ) → u P S i (suc j) ≡ prf P (u P S i j)
+unfolding u
+u-next P S i j = refl
+
+-- ---- Splitting a text into words
+
+pub split-nil : (k : ℕ) (c : List ℕ) → split k c [] ≡ finish c
+split-nil zero c = refl
+split-nil (suc k) c = refl
+
+pub split-skip : (k : ℕ) (c : List ℕ) (b : ℕ) (r : List ℕ) → 0 < k → split k c (b ∷ r) ≡ split (k - 1) c r
+split-skip zero c b r pos = absurd (omega pos)
+split-skip (suc k) c b r pos = let back : k ≡ suc k - 1 = omega in ap (λ n. split n c r) back
+
+pub split-space : (c : List ℕ) (b : ℕ) (r : List ℕ) → 0 < space (b ∷ r) →
+    split 0 c (b ∷ r) ≡ finish c ++ split (space (b ∷ r) - 1) [] r
+split-space c b r pos =
+    let t : ltb 0 (space (b ∷ r)) ≡ true = grind only (pos) in
+      ap (λ x. cond x (finish c ++ split (space (b ∷ r) - 1) [] r) (split zero (c ++ [ b ]) r)) t
+
+pub split-letter : (c : List ℕ) (b : ℕ) (r : List ℕ) → space (b ∷ r) ≤ 0 → split 0 c (b ∷ r) ≡ split 0 (c ++ [ b ]) r
+split-letter c b r none =
+    let t : ltb 0 (space (b ∷ r)) ≡ false = grind only (none) in
+      ap (λ x. cond x (finish c ++ split (space (b ∷ r) - 1) [] r) (split zero (c ++ [ b ]) r)) t
+
+pub finish-full : (c : List ℕ) → 0 < length c → finish c ≡ [ c ]
+finish-full [] pos = absurd (omega pos)
+finish-full (x ∷ xs) pos = refl
+
+pub empty-of : (c : List ℕ) → length c ≤ 0 → c ≡ []
+empty-of [] none = refl
+empty-of (x ∷ xs) none = let one : length (x ∷ xs) ≡ suc (length xs) = refl in absurd (omega (none, one))
+
+-- ---- The checksum
+
+pub length-bytes_of : (ws : List ℕ) (n : ℕ) → length (bytes_of ws n) ≡ n
+length-bytes_of ws zero = refl
+length-bytes_of ws (suc n) =
+    let x : ℕ = number (word_bit ws) (8 * n) 8 in
+    let one : length [ x ] ≡ 1 = refl in
+      length-append (bytes_of ws n) [ x ] ∙ omega (length-bytes_of ws n, one)
+
+pub checks-after : (ws : List ℕ) (s : ℕ) (h : List ℕ) (m n : ℕ) → m ≤ n → checks ws s h m ≡ false → checks ws s h n ≡ false
+checks-after ws s h m zero le f =
+    let z : m ≡ 0 = omega le in
+    let t : checks ws s h 0 ≡ true = refl in
+      absurd (cc only (f, z, t))
+checks-after ws s h m (suc n) le f =
+    let cases : (m ≡ suc n) ⊎ (m ≤ n) = omega in
+      elim cases [
+        inl e ↦ sym (ap (checks ws s h) e) ∙ f
+      | inr below ↦ ap (λ b. b && eqb (word_bit ws (s + n)) (bit_of h n)) (checks-after ws s h m n below f)
+      ]
+
+-- ---- A phrase
+
+pub phrase_of-next : (ws : List ℕ) (n : ℕ) → phrase_of ws (suc n) ≡ (phrase_of ws n ++ cond (eqb n 0) [] [ 32 ]) ++ word (get_or ws n 0)
+unfolding phrase_of
+phrase_of-next ws n = refl

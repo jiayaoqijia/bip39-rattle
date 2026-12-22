@@ -1,0 +1,165 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, true, ⊤
+from Rattle.bip39.crate.given use
+    normalize_utf8_cow-given, impl-Mnemonic-to_entropy_array-given,
+    bits-byte_at-given, bits-bytes_of-given, bits-checksum_holds-given, bits-entropy_of-given, bits-index_at-given, bits-mnemonic_of-given,
+    impl-Mnemonic-word_indices-given, impl-Mnemonic-words-given, lookup_all-given, seed-block-given, seed-xor-given,
+    text-find_word-given, text-is_word-given, text-phrase_of-given, text-push_word-given, text-split_words-given
+use Rattle.bip39.specs as specs
+from Rattle.hmac_sha2.specs use Keyed512, key0
+from Rattle.sha256.specs use sha256
+from Rattle.sha512.specs use iv512, sha512
+from native.List use drop, get_or, length, take
+from Rattle.bip39.specs.Table use keys
+from Rattle.bip39.specs.English use english
+from std.List use List, [], ◌++◌
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes as TakesBytes, encode_all
+from Rattle.core.specs.Traits.Iterator use Lifted, Yields
+from Rattle.unicode_normalization.specs.Iterating use Normalizes, started
+from std.Bool use false
+
+abbrev pub impl-Mnemonic-to_entropy_array {𝓁} : impl-Mnemonic-to_entropy_array-given {𝓁, _}
+impl-Mnemonic-to_entropy_array = record {
+  loop-i = λ now. (now.i ≤ 33) × (length now.out ≡ 33) × (length now.bytes ≡ 33)
+    × (now.bytes ≡ specs.bytes_of now.args.self.now.words 33) × (length now.args.self.now.words ≤ 24)
+    × (take now.i now.out ≡ take now.i now.bytes);
+  loop-i-measure = λ now. 33 - now.i;
+}
+
+abbrev pub normalize_utf8_cow {𝓁} : normalize_utf8_cow-given {𝓁, _}
+normalize_utf8_cow = record {
+  loop-c = λ now.
+    (ys : List ℕ) × Yields (Normalizes (Lifted {𝓁} (TakesBytes IsFirst)) false) (started true now.s.now) ys now.c-iterator
+    × (now.out ≡ encode_all ys);
+}
+
+abbrev pub seed-xor {𝓁} : seed-xor-given {𝓁, _}
+seed-xor = record {
+  loop-i = λ now.
+    (now.i ≤ 64) × (length now.out ≡ 64)
+    × (take now.i now.out ≡ specs.xor (take now.i now.x.now) (take now.i now.y.now));
+  loop-i-measure = λ now. 64 - now.i;
+}
+
+abbrev pub seed-block {𝓁} : seed-block-given {𝓁, _}
+seed-block = record {
+  loop-j = λ now.
+    (1 ≤ now.j) × ((now.j ≤ now.rounds) ⊎ (now.j ≡ 1))
+    × ((P : List ℕ) →
+        Keyed512 iv512 (key0 sha512 128 P) [] now.keyed.now.md_ctx now.keyed.now.i_ctx now.keyed.now.o_ctx →
+        (now.sum ≡ specs.f P now.salt.now now.j now.i) × (now.last ≡ specs.u P now.salt.now now.i now.j));
+  loop-j-measure = λ now. now.rounds - now.j;
+}
+
+abbrev pub bits-index_at {𝓁} : bits-index_at-given {𝓁, _}
+bits-index_at = record {
+  loop-j = λ now.
+    (now.j ≤ 11) × (now.n < 2 ^ now.j)
+    × (now.n ≡ specs.number (specs.ent_bit now.entropy.now now.hash.now) (11 * now.i) now.j);
+  loop-j-measure = λ now. 11 - now.j;
+}
+
+abbrev pub bits-mnemonic_of {𝓁} : bits-mnemonic_of-given {𝓁, _}
+bits-mnemonic_of = record {
+  loop-i = λ now.
+    (now.i ≤ now.count) × (now.count ≡ length now.entropy.now / 4 * 3) × (length now.entropy.now ≤ 32)
+    × (now.hash ≡ sha256 now.entropy.now) × (now.out ≡ specs.indices now.entropy.now now.hash now.i);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub bits-byte_at {𝓁} : bits-byte_at-given {𝓁, _}
+bits-byte_at = record {
+  loop-j = λ now.
+    (now.j ≤ 8) × (now.n < 2 ^ now.j)
+    × (now.n ≡ specs.number (specs.word_bit now.words.now) (8 * now.b) now.j);
+  loop-j-measure = λ now. 8 - now.j;
+}
+
+abbrev pub bits-entropy_of {𝓁} : bits-entropy_of-given {𝓁, _}
+bits-entropy_of = record {
+  loop-b = λ now.
+    (now.b ≤ now.count) × (now.count ≡ length now.words.now / 3 * 4) × (length now.words.now ≤ 24)
+    × (now.out ≡ specs.bytes_of now.words.now now.b);
+  loop-b-measure = λ now. now.count - now.b;
+}
+
+abbrev pub bits-bytes_of {𝓁} : bits-bytes_of-given {𝓁, _}
+bits-bytes_of = record {
+  loop-b = λ now. (now.b ≤ now.count) × (now.count ≤ 64) × (now.out ≡ specs.bytes_of now.words.now now.b);
+  loop-b-measure = λ now. now.count - now.b;
+}
+
+abbrev pub bits-checksum_holds {𝓁} : bits-checksum_holds-given {𝓁, _}
+bits-checksum_holds = record {
+  loop-i = λ now.
+    (now.i ≤ now.count) × (now.entropy ≡ specs.entropy_of now.words.now) × (now.hash ≡ sha256 now.entropy)
+    × (now.start ≡ 8 * length now.entropy) × (now.count ≡ length now.entropy / 4)
+    × (specs.checks now.words.now now.start now.hash now.i ≡ true);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub text-split_words {𝓁} : text-split_words-given {𝓁, _}
+text-split_words = record {
+  loop-i = λ now.
+    (now.i ≤ length now.s.now) × (now.out ++ specs.split now.skip now.cur (drop now.i now.s.now) ≡ specs.words now.s.now);
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub text-is_word {𝓁} : text-is_word-given {𝓁, _}
+text-is_word = record {
+  loop-k = λ now.
+    (now.k ≤ now.len) × (now.len ≡ length now.word.now) × (now.len ≡ length (specs.word now.i))
+    × (specs.same (specs.word now.i) now.word.now ≡ specs.same (drop now.k (specs.word now.i)) (drop now.k now.word.now));
+  loop-k-measure = λ now. now.len - now.k;
+}
+
+abbrev pub text-push_word {𝓁} : text-push_word-given {𝓁, _}
+text-push_word = record {
+  loop-k = λ now.
+    (now.k ≤ now.len) × (now.len ≡ length (specs.word now.i))
+    × (now.out.old ≡ now.args.out.old ++ take now.k (specs.word now.i));
+  loop-k-measure = λ now. now.len - now.k;
+}
+
+abbrev pub text-find_word {𝓁} : text-find_word-given {𝓁, _}
+text-find_word = record {
+  loop-lo = λ now.
+    (now.lo ≤ now.hi) × (now.hi ≤ 2048)
+    × ((j : ℕ) → j < now.lo → get_or (keys english) j 0 < now.k)
+    × ((j : ℕ) → now.hi ≤ j → j < 2048 → now.k < get_or (keys english) j 0);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub text-phrase_of {𝓁} : text-phrase_of-given {𝓁, _}
+text-phrase_of = record {
+  loop-i = λ now. (now.i ≤ length now.words.now) × (now.out ≡ specs.phrase_of now.words.now now.i);
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub lookup_all {𝓁} : lookup_all-given {𝓁, _}
+lookup_all = record {
+  loop-i = λ now.
+    (now.i ≤ length now.words.now) × (length now.found ≡ now.i)
+    × (specs.lookup 0 now.words.now [] ≡ specs.lookup now.i (drop now.i now.words.now) now.found);
+  loop-i-measure = λ now. length now.words - now.i;
+}
+
+abbrev pub impl-Mnemonic-word_indices {𝓁} : impl-Mnemonic-word_indices-given {𝓁, _}
+impl-Mnemonic-word_indices = record {
+  loop-w = λ now. now.out ++ now.w-iterator ≡ now.self.now.words;
+}
+
+abbrev pub impl-Mnemonic-words {𝓁} : impl-Mnemonic-words-given {𝓁, _}
+impl-Mnemonic-words = record {
+  loop-w = λ now. ⊤;
+}

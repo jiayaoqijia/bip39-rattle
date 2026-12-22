@@ -1,0 +1,187 @@
+// Copyright 2026 The bip39-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Words in a text, and in the word list.
+
+use crate::english::{KEYS, LENGTHS, LETTERS, WORDS};
+
+ghost { from native.List use get_or };
+
+/// How many bytes the white space at byte `i` takes, or 0.
+fn space_at(s: &[u8], i: usize) -> usize
+    requires { i < length s.now }
+    ensures { result ≡ specs.space (drop i s.now) }
+{
+    let a = s[i] as usize;
+    let mut b: usize = 256;
+    if i + 1 < s.len() {
+        b = s[i + 1] as usize;
+    }
+    let mut c: usize = 256;
+    if i + 2 < s.len() {
+        c = s[i + 2] as usize;
+    }
+    if ascii_space(a) {
+        return 1;
+    }
+    if a == 0xC2 && (b == 0x85 || b == 0xA0) {
+        return 2;
+    }
+    if three_space(a, b, c) {
+        return 3;
+    }
+    0
+}
+
+/// Tab, line feed, vertical tab, form feed, carriage return or space.
+fn ascii_space(a: usize) -> bool
+    ensures { result ≡ specs.ascii_space a }
+{
+    (9 <= a && a <= 13) || a == 32
+}
+
+/// The white space of three bytes in UTF-8.
+fn three_space(a: usize, b: usize, c: usize) -> bool
+    ensures { result ≡ specs.three_space a b c }
+{
+    (a == 0xE1 && b == 0x9A && c == 0x80)
+        || (a == 0xE2 && b == 0x80 && ((0x80 <= c && c <= 0x8A) || c == 0xA8 || c == 0xA9 || c == 0xAF))
+        || (a == 0xE2 && b == 0x81 && c == 0x9F)
+        || (a == 0xE3 && b == 0x80 && c == 0x80)
+}
+
+/// The words of a text, which white space parts, as Rust's `split_whitespace` gives them.
+pub(crate) fn split_words(s: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.words s.now }
+{
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    let mut skip: usize = 0;
+    let mut i = 0;
+    while i < s.len() {
+        if skip > 0 {
+            skip -= 1;
+        } else {
+            let k = space_at(s, i);
+            if k > 0 {
+                if cur.len() > 0 {
+                    out.push(cur);
+                    cur = Vec::new();
+                }
+                skip = k - 1;
+            } else {
+                cur.push(s[i]);
+            }
+        }
+        i += 1;
+    }
+    if cur.len() > 0 {
+        out.push(cur);
+    }
+    out
+}
+
+/// Whether word `i` of the list is `word`.
+fn is_word(i: usize, word: &[u8]) -> bool
+    requires { i < 2048 }
+    ensures { result ≡ specs.same (specs.word i) word.now }
+{
+    let len = LENGTHS[i] as usize;
+    if len != word.len() {
+        return false;
+    }
+    let mut k = 0;
+    while k < len {
+        if ((LETTERS[i] >> (8 * k)) % 256) as u8 != word[k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Byte `i` of a word, or 0 past its end.
+fn letter(word: &[u8], i: usize) -> u64
+    ensures value { result ≡ get_or word.now i 0 }
+    ensures small { result < 256 }
+{
+    if i < word.len() { word[i] as u64 } else { 0 }
+}
+
+/// The first eight bytes of a word as one number, the first the highest.
+fn key_of(word: &[u8]) -> u64
+    ensures { result ≡ specs.key word.now }
+{
+    let mut k = letter(word, 0);
+    k = k * 256 + letter(word, 1);
+    k = k * 256 + letter(word, 2);
+    k = k * 256 + letter(word, 3);
+    k = k * 256 + letter(word, 4);
+    k = k * 256 + letter(word, 5);
+    k = k * 256 + letter(word, 6);
+    k * 256 + letter(word, 7)
+}
+
+/// The number of a word in the English list, found by halves as the crate does: the keys ascend as the words do, and
+/// the word that has the key is compared in full.
+pub(crate) fn find_word(word: &[u8]) -> Option<u16>
+    ensures { result ≡ specs.find word.now }
+{
+    let k = key_of(word);
+    let mut lo: usize = 0;
+    let mut hi: usize = 2048;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let here = KEYS[mid];
+        if here < k {
+            lo = mid + 1;
+        } else if k < here {
+            hi = mid;
+        } else if is_word(mid, word) {
+            return Some(mid as u16);
+        } else {
+            return None;
+        }
+    }
+    None
+}
+
+/// Word `i` of the list, or nothing past its end. The proved code reads `LETTERS`; this is for `Mnemonic::words`.
+pub(crate) fn word_of(i: u16) -> &'static str {
+    if (i as usize) < 2048 {
+        WORDS[i as usize]
+    } else {
+        ""
+    }
+}
+
+/// Appends word `i` of the list.
+fn push_word(out: &mut String, i: usize)
+    requires { i < 2048 }
+    ensures { out.new ≡ out.old ++ specs.word i }
+{
+    let len = LENGTHS[i] as usize;
+    let mut k = 0;
+    while k < len {
+        out.push(((LETTERS[i] >> (8 * k)) % 256) as u8 as char);
+        k += 1;
+    }
+}
+
+/// The text of the words, with a space between two.
+pub(crate) fn phrase_of(words: &[u16]) -> String
+    ensures { result ≡ specs.phrase words.now }
+{
+    let mut out = String::new();
+    let mut i = 0;
+    while i < words.len() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if (words[i] as usize) < 2048 {
+            push_word(&mut out, words[i] as usize);
+        }
+        i += 1;
+    }
+    out
+}

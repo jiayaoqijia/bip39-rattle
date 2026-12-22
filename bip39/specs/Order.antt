@@ -1,0 +1,120 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The order of the word list: the keys of the words ascend, so no two words share a key, and a word is found at its
+-- own place.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ◌&&◌, ◌∷◌, ◌≡◌
+from Rattle.bip39.specs.Bip39 use find, find_from, same, word
+from Rattle.bip39.specs.English use english
+from Rattle.bip39.specs.Table use ascending, key, keys
+from native.List use get_or
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub keys-ascend : ascending (keys english) ≡ true
+unfolding english
+keys-ascend = refl
+
+pub english-size : length english ≡ 2048
+unfolding english
+english-size = refl
+
+pub length-keys : (ws : List (List ℕ)) → length (keys ws) ≡ length ws
+length-keys [] = refl
+length-keys (w ∷ ws) = ap suc (length-keys ws)
+
+pub key-at : (ws : List (List ℕ)) (j : ℕ) → j < length ws → get_or (keys ws) j 0 ≡ key (get_or ws j [])
+key-at [] _ below = absurd (omega only below)
+key-at (w ∷ ws) zero _ = refl
+key-at (w ∷ ws) (suc j) below = key-at ws j (omega only below)
+
+-- The first number is below all after it.
+pub head-least : (a : ℕ) (rest : List ℕ) (j : ℕ) → ascending (a ∷ rest) ≡ true → j < length rest
+    → a < get_or rest j 0
+head-least a [] _ _ below = absurd (omega only below)
+head-least a (b ∷ rest) zero up _ = grind only up
+head-least a (b ∷ rest) (suc j) up below =
+    let ab : a < b = grind only up in
+    let tail : ascending (b ∷ rest) ≡ true = grind only up in
+    let bj = head-least b rest j tail (omega only below) in
+    omega only (ab, bj)
+
+pub ascending-lt : (l : List ℕ) (i j : ℕ) → ascending l ≡ true → i < j → j < length l → get_or l i 0 < get_or l j 0
+ascending-lt [] _ _ _ _ below = absurd (omega only below)
+ascending-lt (a ∷ rest) zero zero _ lt _ = absurd (omega only lt)
+ascending-lt (a ∷ rest) zero (suc j) up _ below = head-least a rest j up (omega only below)
+ascending-lt (a ∷ rest) (suc i) zero _ lt _ = absurd (omega only lt)
+ascending-lt (a ∷ []) (suc i) (suc j) _ _ below = absurd (omega only below)
+ascending-lt (a ∷ b ∷ rest) (suc i) (suc j) up lt below =
+    let tail : ascending (b ∷ rest) ≡ true = grind only up in
+    ascending-lt (b ∷ rest) i j tail (omega only lt) (omega only below)
+
+pub same-eq : (a b : List ℕ) → same a b ≡ true → a ≡ b
+same-eq [] [] _ = refl
+same-eq [] (y ∷ ys) wrong = absurd (cc only wrong)
+same-eq (x ∷ xs) [] wrong = absurd (cc only wrong)
+same-eq (x ∷ xs) (y ∷ ys) both =
+    let head : x ≡ y = grind only both in
+    let rest : same xs ys ≡ true = grind only both in
+    ap (λ h. h ∷ xs) head ∙ ap (λ t. y ∷ t) (same-eq xs ys rest)
+
+pub same-refl : (a : List ℕ) → same a a ≡ true
+same-refl [] = refl
+same-refl (x ∷ xs) = grind only (same-refl xs)
+
+-- `find_from` stops at the first word that matches.
+pub find-at : (n : ℕ) (ws : List (List ℕ)) (w : List ℕ) (i : ℕ) → i < length ws
+    → ((j : ℕ) → j < i → same (get_or ws j []) w ≡ false) → same (get_or ws i []) w ≡ true
+    → find_from n ws w ≡ Some (n + i)
+find-at n [] w i below _ _ = absurd (omega only below)
+find-at n (x ∷ xs) w zero _ _ hit = grind only hit
+find-at n (x ∷ xs) w (suc i) below before hit =
+    let miss : same x w ≡ false = before zero omega in
+    let later = find-at (suc n) xs w i (omega only below) (λ j lt. before (suc j) (omega only lt)) hit in
+    let same_place : suc n + i ≡ n + suc i = omega in
+    grind only (miss, later, same_place)
+
+pub find-none : (n : ℕ) (ws : List (List ℕ)) (w : List ℕ)
+    → ((j : ℕ) → j < length ws → same (get_or ws j []) w ≡ false) → find_from n ws w ≡ None
+find-none n [] w _ = refl
+find-none n (x ∷ xs) w none =
+    let miss : same x w ≡ false = none zero omega in
+    let later = find-none (suc n) xs w (λ j lt. none (suc j) (omega only lt)) in
+    grind only (miss, later)
+
+-- Two places of the list with the same key are one place.
+pub one-place : (i j : ℕ) → i < 2048 → j < 2048 → get_or (keys english) i 0 ≡ get_or (keys english) j 0 → i ≡ j
+one-place i j bi bj same_key =
+    let size : length (keys english) ≡ 2048 = length-keys english ∙ english-size in
+    let cases : (i < j) ⊎ ((j < i) ⊎ (i ≡ j)) = omega in
+    elim cases [
+      | inl lt ↦ absurd (omega only (ascending-lt (keys english) i j keys-ascend lt (omega only (bj, size)), same_key))
+      | inr rest ↦ elim rest [
+          | inl gt ↦ absurd (omega only (ascending-lt (keys english) j i keys-ascend gt (omega only (bi, size)), same_key))
+          | inr eq ↦ eq
+        ]
+    ]
+
+-- A word that matches has the key of its place.
+pub match-key : (j : ℕ) (w : List ℕ) → j < 2048 → same (word j) w ≡ true → get_or (keys english) j 0 ≡ key w
+match-key j w below hit =
+    key-at english j (omega only (below, english-size)) ∙ ap key (same-eq (word j) w hit)
+
+-- Each word is found at its own place.
+pub find-word : (i : ℕ) → i < 2048 → find (word i) ≡ Some i
+find-word i inside =
+    let first = find-at 0 english (word i) i (omega only (inside, english-size))
+      (λ j lt.
+        let decided : (same (word j) (word i) ≡ true) ⊎ (same (word j) (word i) ≡ false) = grind_qf in
+        elim decided [
+          | inl other ↦
+            let j_in : j < 2048 = omega only (lt, inside) in
+            let here : j ≡ i = one-place j i j_in inside (match-key j (word i) j_in other ∙ sym (match-key i (word i) inside (same-refl (word i)))) in
+            absurd (omega only (here, lt))
+          | inr nope ↦ nope
+        ])
+      (same-refl (word i)) in
+    let zero_plus : 0 + i ≡ i = omega in
+    first ∙ ap Some zero_plus

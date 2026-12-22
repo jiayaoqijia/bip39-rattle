@@ -1,0 +1,87 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- PBKDF2's block, with HMAC-SHA-512. These proofs are those of scrypt-rattle for HMAC-SHA-256, with the names and
+-- sizes of SHA-512.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Seeds ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.bip39.crate.needs use
+    seed-block-loop-j-init-goal, seed-block-loop-j-preserved-goal, seed-block-returns-goal, seed-xor-loop-i-init-goal,
+    seed-xor-loop-i-preserved-goal
+from Rattle.bip39.specs.Lemmas use f-next, f-one, f-zero, u-next, xor-none, xor-step
+from Rattle.bip39.specs.Seed use f, prf, u, xor
+from Rattle.hmac_sha2.specs use key0
+from Rattle.sha512.specs use iv512, sha512
+from native.List use length, length-replicate, length-set, replicate
+from std.List use List, [], append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- The exclusive or
+
+pub seed-xor-loop-i-init {𝓁} : seed-xor-loop-i-init-goal {𝓁}
+seed-xor-loop-i-init known = (omega, length-replicate 64 0, xor-none (replicate 64 0) known.args.x.now known.args.y.now)
+
+pub seed-xor-loop-i-preserved {𝓁} : seed-xor-loop-i-preserved-goal {𝓁}
+seed-xor-loop-i-preserved known =
+    (omega (known.loop-i-test.is, known.i.is),
+      length-set known.loop-i.out known.loop-i.i _ ∙ known.loop-i.invariant.1,
+      rw known.i.is
+        (xor-step known.loop-i.out known.args.x.now known.args.y.now known.loop-i.i known.element-x.value
+          known.element-y.value (omega (known.loop-i-test.is, known.loop-i.invariant.1)) known.element-x.is
+          known.element-y.is known.loop-i.invariant.2))
+
+-- ---- One block
+
+pub seed-block-loop-j-init {𝓁} : seed-block-loop-j-init-goal {𝓁}
+unfolding u
+seed-block-loop-j-init known =
+    (omega, inr refl,
+      λ P keyed.
+        let first : known.HMAC_SHA512_Final-last.result ≡ u P known.args.salt.now known.args.i 1 =
+          known.HMAC_SHA512_Final-last.ensures.value (key0 sha512 128 P) _
+            (known.HMAC_SHA512_Update-2.ensures.value iv512 _ _
+              (known.HMAC_SHA512_Update.ensures.value iv512 _ [] keyed))
+          ∙ ap (λ number. prf P (known.args.salt.now ++ number)) known.to_be_bytes.ensures.value in
+          (first ∙ sym (f-one P known.args.salt.now known.args.i), first))
+
+pub seed-block-loop-j-preserved {𝓁} : seed-block-loop-j-preserved-goal {𝓁}
+seed-block-loop-j-preserved known =
+    let j : ℕ = known.loop-j.j in
+    let up : known.j.result ≡ suc j = omega known.j.is in
+      (omega known.j.is, inl (omega (known.loop-j-test.is, known.j.is)),
+        λ P keyed.
+          let S : List ℕ = known.args.salt.now in
+          let held = known.loop-j.invariant.2 P keyed in
+          let next : known.HMAC_SHA512_Final-last-2.result ≡ u P S known.args.i (suc j) =
+            known.HMAC_SHA512_Final-last-2.ensures.value (key0 sha512 128 P) _
+              (known.HMAC_SHA512_Update-3.ensures.value iv512 _ [] keyed)
+            ∙ ap (prf P) held.1
+            ∙ sym (u-next P S known.args.i j) in
+            rw up
+              (known.xor-sum.ensures.value
+                ∙ (λ k. xor (held.0 k) (next k))
+                ∙ sym (f-next P S j known.args.i known.loop-j.invariant.0),
+                next))
+
+pub seed-block-returns {𝓁} : seed-block-returns-goal {𝓁}
+seed-block-returns known P keyed =
+    let S : List ℕ = known.args.salt.now in
+    let held = known.loop-j.invariant.2 P keyed in
+      elim known.loop-j.invariant.1 [
+        | inl most ↦
+          let same : known.loop-j.j ≡ known.args.rounds = omega (most, known.loop-j-test.is) in
+            held.0 ∙ ap (λ c. f P S c known.args.i) same
+        | inr one ↦
+          let cases : (known.args.rounds ≡ 1) ⊎ (known.args.rounds ≡ 0) = omega (one, known.loop-j-test.is) in
+            elim cases [
+              | inl once ↦ held.0 ∙ ap (λ c. f P S c known.args.i) (one ∙ sym once)
+              | inr never ↦
+                held.0 ∙ ap (λ c. f P S c known.args.i) one ∙ sym (f-zero P S known.args.i)
+                ∙ ap (λ c. f P S c known.args.i) (sym never)
+            ]
+      ]
+

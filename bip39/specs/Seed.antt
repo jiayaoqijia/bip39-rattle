@@ -1,0 +1,38 @@
+-- Copyright 2026 The bip39-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- PBKDF2, as section 5.2 of RFC 8018 defines it, with HMAC-SHA-512 as the pseudorandom function, for the first block
+-- of 64 bytes. BIP-39 makes its seed of 64 bytes so. Adapted from the definition of scrypt-rattle, which is for
+-- HMAC-SHA-256.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.hmac_sha2.specs.Fips use hmac
+from Rattle.sha512.specs.Fips use sha512
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- PRF (P, text). Appendix B.1.1: the password is the key of the HMAC. SHA-512 has blocks of 128 bytes.
+abbrev pub prf : (P text : List ℕ) → List ℕ
+prf P text = hmac sha512 128 P text
+
+-- INT (i): the four bytes of the number i, the most significant first
+abbrev pub int : ℕ → List ℕ
+int i = big_endian 4 i
+
+-- The exclusive or of two strings, byte by byte
+unfoldable pub xor : (xs ys : List ℕ) → List ℕ
+xor (x ∷ xs) (y ∷ ys) = bit_xor x y ∷ xor xs ys
+xor _ _ = []
+
+-- Step 3, for block i: U_1 = PRF (P, S || INT (i)), and U_j = PRF (P, U_(j - 1)). Here `u P S i 0` is the text
+-- that U_1 is made from.
+unfoldable pub u : (P S : List ℕ) (i j : ℕ) → List ℕ
+u P S i zero = S ++ int i
+u P S i (suc j) = prf P (u P S i j)
+
+-- F (P, S, c, i) = U_1 xor U_2 xor ... xor U_c. The RFC has no count of 0; the first line gives what a count of 1
+-- gives.
+unfoldable pub f : (P S : List ℕ) (c i : ℕ) → List ℕ
+f P S zero i = u P S i 1
+f P S (suc zero) i = u P S i 1
+f P S (suc (suc c)) i = xor (f P S (suc c) i) (u P S i (suc (suc c)))
